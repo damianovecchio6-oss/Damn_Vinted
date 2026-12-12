@@ -48,7 +48,7 @@ npm install     # solo playwright-core, i browser non vengono scaricati
 npm test
 ```
 
-916 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
+919 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
 quanti controlli sono passati ed esce con codice diverso da zero se qualcosa non
 torna. Le suite delle function girano offline, con `https` sostituito da uno
 stub, quindi non serve nessuna chiave per eseguirli. Quelle dell'interfaccia
@@ -108,7 +108,7 @@ senza di loro il sito continua a funzionare come prima.
 | `SUPABASE_SERVICE_KEY` | La chiave di servizio dello stesso progetto Supabase | No |
 | `VAULT_GITHUB_TOKEN` | Scrive le note nel vault Obsidian (repo GitHub privato) | No |
 | `VAULT_REPO` | Il repo del vault, `utente/nome` | Con il token |
-| `VAULT_BRANCH` / `VAULT_DIR` | Ramo (default `main`) e cartella nel vault (default `ALBA`) | No |
+| `VAULT_BRANCH` / `VAULT_DIR` | Ramo (default `main`) e cartella nel vault (default: la radice) | No |
 | `OLLAMA_URL` | Il tuo Ollama (PC di casa via tunnel, o Ollama Cloud): provato per primo | No |
 | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Il token che apre il tunnel del PC | Con `OLLAMA_URL` di casa |
 | `OLLAMA_API_KEY` | La chiave, se `OLLAMA_URL` e' Ollama Cloud | Con Ollama Cloud |
@@ -175,46 +175,42 @@ con la chiave di Ollama Cloud. Niente PC acceso, ma ha i suoi limiti.
 
 ### VAULT_* — l'archivio in Obsidian
 
-Ogni capo dello storico diventa una nota nel tuo vault, da sola: a ogni
-salvataggio (annuncio, stima, ricerca, scanner, "venduto") la pagina la manda
-alla function `archivio`, che la scrive sul repo GitHub del vault. Obsidian la
-vede al primo pull. Funziona a PC spento e dal telefono.
+Il vault e' l'**Armadio**: ogni capo e' una nota in `Capi/` col tag `capo`, e la
+Base `Armadio.base` li mostra in galleria, per categoria, per stato e venduti.
+Il sito ci scrive da solo: a ogni salvataggio (annuncio, stima, ricerca,
+scanner, "venduto") la pagina manda la voce alla function `archivio`, che la
+scrive sul repo GitHub del vault. Obsidian la vede al primo pull. Funziona a PC
+spento e dal telefono.
 
 ```
-ALBA/Capi/2026-12-12 Giacca trucker - Levi's (abcde).md
-ALBA/Foto/item_....jpg
-ALBA/Dashboard.md        in vendita, bozze, venduti, incasso per mese, per marca
-ALBA/Modello capo.md     per aggiungere un capo a mano
+Capi/Giacca trucker - Levi's (abcde).md   una nota per capo, campi del template Capo
+Foto/item_....jpg                          la miniatura, in "foto" come [[...]]
+Armadio.base                               Galleria, Tutti i capi, Vendite, Bacheca, In vendita, Venduti
+Template/Capo.md                           per aggiungere un capo a mano
 ```
 
-In cima a ogni nota ci sono i campi per Dataview (`stato`, `prezzo_stimato`,
-`prezzo_min/max`, `prezzo_venduto`, `giorni_vendita`, `data_vendita`, ...).
+I campi sono quelli del template `Capo` (`categoria, marca, taglia, colore,
+materiale, condizione, stato, stagione, prezzo_acquisto, prezzo_vendita,
+data_acquisto, foto`) piu' quelli della vendita (`prezzo_stimato`,
+`prezzo_min/max`, `fiducia`, `link_vinted`, `giorni_vendita`, `data_vendita`).
 La nota e' di due mani, e il sito non ti cancella niente:
 
 - scrive solo fra `<!-- alba:inizio -->` e `<!-- alba:fine -->`: sotto,
-  `## Note mie` e tutto quello che aggiungi resta;
-- `stato` va solo avanti (bozza > annuncio > in vendita > venduto): se in
-  Obsidian l'hai messo "in vendita", il sito non lo riporta indietro;
-- `link_vinted`, `prezzo_pubblicato`, `data_pubblicazione` sono tuoi; un campo
-  che il sito non conosce resta; un campo che il sito ha vuoto non cancella il
-  tuo.
+  `## Note` e tutto quello che aggiungi resta;
+- `stato` va solo avanti (armadio > in vendita > venduto), e `venduto` e
+  `regalato` non li tocca mai;
+- `prezzo_acquisto`, `data_acquisto`, `stagione`, `link_vinted` e
+  `prezzo_vendita` sono tuoi (il sito scrive `prezzo_vendita` solo quando segni
+  "venduto" dall'app); i tuoi tag e i campi che aggiungi restano.
 
-Le voci rimaste indietro (rete giu', GitHub lento) partono da sole quando
-riapri lo storico; **📓 Archivia tutto in Obsidian** porta in pari tutto e la
-prima volta crea Dashboard e modello. Senza `VAULT_*` i tasti non compaiono.
+Le voci rimaste indietro partono da sole quando riapri lo storico; **📓 Archivia
+tutto in Obsidian** porta in pari tutto e, su un vault vuoto, crea Base e
+template. Senza `VAULT_*` i tasti non compaiono.
 
-Da fare una volta:
-
-1. Obsidian: crea un vault (per esempio `ALBA Vault`).
-2. GitHub: crea un repo **privato** vuoto, per esempio `alba-vault`.
-3. In Obsidian installa i plugin **Obsidian Git** e **Dataview**
-   (Impostazioni > Plugin della community). Con Obsidian Git collega il vault
-   al repo e attiva *Auto pull on startup* e un *auto pull* ogni pochi minuti.
-   Sul telefono stesso plugin, stesso repo.
-4. GitHub > Settings > Developer settings > **Fine-grained tokens**: token con
-   accesso **solo** a `alba-vault`, permesso *Contents: Read and write*.
-5. Su Vercel: `VAULT_GITHUB_TOKEN` = il token, `VAULT_REPO` = `tuoutente/alba-vault`,
-   poi un deploy nuovo.
+Da fare una volta: repo GitHub privato per il vault, clonato nella cartella del
+vault con il plugin **Git** (di Vinzent) in Obsidian; un token *fine-grained*
+con accesso solo a quel repo e *Contents: Read and write*; su Vercel
+`VAULT_GITHUB_TOKEN` e `VAULT_REPO` (`utente/repo`), poi un deploy nuovo.
 
 ### SERPAPI_KEY — identificazione del prodotto e agente di ricerca
 

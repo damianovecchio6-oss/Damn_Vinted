@@ -7,7 +7,7 @@
 // Azioni, tutte dietro al token di sessione come le altre function:
 //   stato    - "l'archivio c'e'?", per far comparire o no i tasti
 //   salva    - una voce dello storico -> la sua nota (creata o aggiornata)
-//   prepara  - la Dashboard e il modello della nota, se non ci sono ancora
+//   prepara  - la Base "Armadio" e il template "Capo", se non ci sono ancora
 //
 // La nota appartiene a due mani: il sito scrive la parte fra i due segni
 // alba:inizio / alba:fine, tu scrivi il resto. E nei campi in cima, quelli che
@@ -18,7 +18,10 @@ const S = require('./lib/shared');
 const TOKEN = process.env.VAULT_GITHUB_TOKEN || '';
 const REPO = process.env.VAULT_REPO || '';
 const RAMO = process.env.VAULT_BRANCH || 'main';
-const CARTELLA = (process.env.VAULT_DIR || 'ALBA').replace(/^\/+|\/+$/g, '');
+// Le note stanno in Capi/ e le foto in Foto/, alla radice del vault: e' la
+// forma del tuo archivio "Armadio". VAULT_DIR le sposta tutte sotto una cartella.
+const CARTELLA = (process.env.VAULT_DIR || '').replace(/^\/+|\/+$/g, '');
+const PREFISSO = CARTELLA ? CARTELLA + '/' : '';
 const GITHUB = 'api.github.com';
 
 const MAX_BODY = 600 * 1024;     // una voce e la sua miniatura
@@ -112,13 +115,16 @@ function erroreGithub(res, cosa) {
 const INIZIO = '<!-- alba:inizio -->';
 const FINE = '<!-- alba:fine -->';
 
-// Lo stato va solo avanti. Il sito sa dire "bozza", "annuncio pronto", "in
-// vendita" (quando segni "non ancora venduto") e "venduto"; se in Obsidian hai
-// gia' scritto qualcosa di piu' avanti, resta il tuo.
-const STATI = ['bozza', 'annuncio', 'in vendita', 'venduto'];
+// Gli stati del tuo armadio. Vanno solo avanti: il sito sa dire "armadio",
+// "in vendita" (annuncio scritto, o "non ancora venduto") e "venduto"; se in
+// Obsidian hai gia' scritto qualcosa di piu' avanti, resta il tuo. "regalato"
+// e' una fine anche lui, e il sito non lo tocca mai.
+const STATI = ['armadio', 'in vendita', 'venduto'];
+const FINALI = ['venduto', 'regalato'];
 // Campi che si decidono in Obsidian: il sito li riempie se sono vuoti, non li
-// sovrascrive mai.
-const TUOI = ['link_vinted', 'prezzo_pubblicato', 'data_pubblicazione'];
+// sovrascrive mai. prezzo_vendita fa eccezione solo quando segni "venduto" dal
+// sito: e' quello che hai incassato.
+const TUOI = ['prezzo_acquisto', 'data_acquisto', 'link_vinted', 'prezzo_vendita', 'stagione'];
 
 function testo(v, tetto) {
   if (typeof v !== 'string') return '';
@@ -136,9 +142,8 @@ function data(ts) {
 
 function statoDi(v) {
   if (v.esito && v.esito.venduto) return 'venduto';
-  if (v.esito) return 'in vendita';
-  if (testo(v.titolo)) return 'annuncio';
-  return 'bozza';
+  if (v.esito || testo(v.titolo)) return 'in vendita';
+  return 'armadio';
 }
 
 function idValido(id) {
@@ -149,31 +154,44 @@ function idValido(id) {
 // pagina lo ricorda e lo rimanda): rinominare il capo non deve lasciare due
 // note dello stesso capo nel vault.
 function nomeFile(v) {
-  const base = `${data(v.createdAt) || new Date().toISOString().slice(0, 10)} ${testo(v.nome, 60) || 'Capo'}${testo(v.marca, 30) ? ' - ' + testo(v.marca, 30) : ''}`
+  const base = `${testo(v.nome, 60) || 'Capo'}${testo(v.marca, 30) ? ' - ' + testo(v.marca, 30) : ''}`
     .replace(/[\\/:*?"<>|#^[\]]/g, ' ').replace(/\s+/g, ' ').trim();
-  return `${CARTELLA}/Capi/${base} (${v.id.slice(-5)}).md`;
+  return `${PREFISSO}Capi/${base} (${v.id.slice(-5)}).md`;
 }
 
 function percorsoValido(p) {
-  return typeof p === 'string' && p.startsWith(`${CARTELLA}/Capi/`) && p.endsWith('.md')
+  return typeof p === 'string' && p.startsWith(`${PREFISSO}Capi/`) && p.endsWith('.md')
     && !p.includes('..') && !/[\\\0]/.test(p) && p.length < 300;
 }
 
 // YAML minimo, quello che scriviamo noi: "chiave: valore" su una riga. Le
 // stringhe vanno fra virgolette doppie in stile JSON, che YAML legge uguale.
 function leggiCampi(nota) {
-  const m = /^---\n([\s\S]*?)\n---\n?/.exec(nota || '');
+  const m = /^---\n([\s\S]*?)\n---\n?/.exec((nota || '').replace(/\r/g, ''));
   const campi = {};
   if (!m) return { campi, resto: nota || '' };
-  for (const riga of m[1].split('\n')) {
+  let ultima = null;
+  for (const riga of m[1].replace(/\r/g, '').split('\n')) {
+    // Le liste come le scrive Obsidian: "tags:" e sotto "  - capo".
+    const voce = /^\s+-\s*(.*)$/.exec(riga);
+    if (voce && ultima) {
+      if (!Array.isArray(campi[ultima])) campi[ultima] = [];
+      campi[ultima].push(voce[1].trim().replace(/^"(.*)"$/, '$1'));
+      continue;
+    }
     const r = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(riga);
     if (!r) continue;
+    ultima = r[1];
     let val = r[2].trim();
+    if (/^\[.*\]$/.test(val) && !/^\[\[/.test(val)) {
+      campi[r[1]] = val.slice(1, -1).split(',').map(x => x.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+      continue;
+    }
     if (/^".*"$/.test(val)) { try { val = JSON.parse(val); } catch { val = val.slice(1, -1); } }
     else if (/^-?\d+(\.\d+)?$/.test(val)) val = Number(val);
     campi[r[1]] = val;
   }
-  return { campi, resto: (nota || '').slice(m[0].length) };
+  return { campi, resto: (nota || '').replace(/\r/g, '').slice(m[0].length) };
 }
 
 function yaml(campi) {
@@ -188,37 +206,45 @@ function yaml(campi) {
 
 function campiDi(v, vecchi, fotoNome) {
   const e = v.esito && typeof v.esito === 'object' ? v.esito : null;
+  const venduto = !!(e && e.venduto);
+  // Nell'ordine del tuo template Capo, poi i campi della vendita.
   const nuovi = {
-    id: v.id,
-    nome: testo(v.nome, 80),
+    tags: ['capo'],
+    categoria: testo(v.categoria, 60),
     marca: testo(v.marca, 60),
     taglia: testo(v.taglia, 20),
+    colore: testo(v.colore, 40),
+    materiale: testo(v.materiale, 80),
     condizione: testo(v.condizione, 40),
     stato: statoDi(v),
+    stagione: testo(v.stagione, 40),
+    prezzo_acquisto: null,
+    prezzo_vendita: venduto ? numero(e.prezzo) : null,
+    data_acquisto: '',
+    foto: fotoNome ? `[[${fotoNome}]]` : '',
     prezzo_stimato: numero(v.prezzoSuggerito),
     prezzo_min: numero(v.rangeMin),
     prezzo_max: numero(v.rangeMax),
     fiducia: testo(v.fiducia, 20),
     link_vinted: '',
-    prezzo_pubblicato: null,
-    data_pubblicazione: '',
-    prezzo_venduto: e && e.venduto ? numero(e.prezzo) : null,
-    giorni_vendita: e && e.venduto ? numero(e.giorni) : null,
-    data_vendita: e && e.venduto ? data(e.il) : '',
-    foto: fotoNome ? `[[${fotoNome}]]` : '',
-    creato: data(v.createdAt),
-    aggiornato: data(v.updatedAt || Date.now()),
-    tags: ['alba']
+    giorni_vendita: venduto ? numero(e.giorni) : null,
+    data_vendita: venduto ? data(e.il) : '',
+    alba_id: v.id,
+    aggiornato: data(v.updatedAt || Date.now())
   };
-  // Lo stato va solo avanti.
-  const prima = STATI.indexOf(vecchi.stato);
-  if (prima > STATI.indexOf(nuovi.stato)) nuovi.stato = vecchi.stato;
+  // Lo stato va solo avanti, e una fine (venduto, regalato) resta tale.
+  if (FINALI.includes(vecchi.stato) || STATI.indexOf(vecchi.stato) > STATI.indexOf(nuovi.stato)) nuovi.stato = vecchi.stato;
   // I campi tuoi restano tuoi; e un campo che il sito non sa (vuoto) non
   // cancella quello che c'era - per esempio un venduto segnato in Obsidian.
   for (const k of Object.keys(nuovi)) {
+    if (k === 'tags') continue;
+    if (k === 'prezzo_vendita' && venduto) continue;
     const vuoto = nuovi[k] === null || nuovi[k] === '';
-    if ((TUOI.includes(k) || vuoto) && vecchi[k] !== undefined && vecchi[k] !== '') nuovi[k] = vecchi[k];
+    if ((TUOI.includes(k) || vuoto) && vecchi[k] !== undefined && vecchi[k] !== '' && vecchi[k] !== null) nuovi[k] = vecchi[k];
   }
+  // I tag tuoi restano, e "capo" c'e' sempre: e' quello che la Base filtra.
+  const tuoiTag = Array.isArray(vecchi.tags) ? vecchi.tags : (vecchi.tags ? [String(vecchi.tags)] : []);
+  nuovi.tags = ['capo', ...tuoiTag.filter(t => t && t !== 'capo')];
   // Ogni altro campo che hai aggiunto tu a mano resta, in fondo.
   for (const k of Object.keys(vecchi)) if (!(k in nuovi)) nuovi[k] = vecchi[k];
   return nuovi;
@@ -253,7 +279,7 @@ function componiNota(v, vecchia, fotoNome) {
   const i = resto.indexOf(INIZIO), f = resto.indexOf(FINE);
   if (vecchia && i >= 0 && f > i) corpo = resto.slice(0, i) + sito + resto.slice(f + FINE.length);
   else if (vecchia) corpo = sito + '\n\n' + resto.trim() + '\n';
-  else corpo = sito + '\n\n## Note mie\n\n';
+  else corpo = sito + '\n\n## Note\n\n';
   return `---\n${yaml(campi)}\n---\n${corpo.startsWith('\n') ? '' : '\n'}${corpo}`;
 }
 
@@ -270,7 +296,7 @@ async function salva(v, cors, deadline) {
   const m = typeof v.foto === 'string' ? /^data:image\/(jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(v.foto) : null;
   if (m && m[2].length <= MAX_FOTO) {
     fotoNome = `${v.id}.${m[1] === 'png' ? 'png' : 'jpg'}`;
-    const pf = `${CARTELLA}/Foto/${fotoNome}`;
+    const pf = `${PREFISSO}Foto/${fotoNome}`;
     if (!(await leggi(pf, deadline))) await scrivi(pf, m[2], null, `ALBA: foto di ${testo(v.nome, 60) || v.id}`, deadline);
     fotoSalvata = true;
   } else if (v.fotoNome && /^item_[\w]+\.(jpg|png)$/.test(v.fotoNome)) {
@@ -285,81 +311,158 @@ async function salva(v, cors, deadline) {
   return S.json(200, cors, { nota: percorso, fotoNome, fotoSalvata });
 }
 
-const DASHBOARD = `# ALBA · Dashboard
-
-> Serve il plugin **Dataview**. Le note arrivano da sole dal sito; stato, link e
-> prezzo pubblicato li puoi cambiare qui, il sito non li sovrascrive.
-
-## In vendita
-\`\`\`dataview
-TABLE marca, taglia, prezzo_stimato AS "Stima €", prezzo_pubblicato AS "Pubblicato €", link_vinted AS "Link"
-FROM "${CARTELLA}/Capi"
-WHERE stato = "in vendita" OR stato = "annuncio"
-SORT aggiornato DESC
-\`\`\`
-
-## Bozze
-\`\`\`dataview
-LIST FROM "${CARTELLA}/Capi" WHERE stato = "bozza" SORT creato DESC
-\`\`\`
-
-## Venduti
-\`\`\`dataview
-TABLE marca, prezzo_stimato AS "Stima €", prezzo_venduto AS "Venduto €", round((prezzo_venduto - prezzo_stimato) / prezzo_stimato * 100) + "%" AS "Scarto", giorni_vendita AS "Giorni", data_vendita AS "Il"
-FROM "${CARTELLA}/Capi"
-WHERE stato = "venduto"
-SORT data_vendita DESC
-\`\`\`
-
-## Incasso per mese
-\`\`\`dataview
-TABLE WITHOUT ID mese AS "Mese", length(rows) AS "Capi", sum(rows.prezzo_venduto) AS "Incasso €"
-FROM "${CARTELLA}/Capi"
-WHERE stato = "venduto" AND data_vendita
-GROUP BY substring(string(data_vendita), 0, 7) AS mese
-SORT mese DESC
-\`\`\`
-
-## Per marca
-\`\`\`dataview
-TABLE WITHOUT ID marca AS "Marca", length(rows) AS "Capi", length(filter(rows, (r) => r.stato = "venduto")) AS "Venduti", round(average(filter(rows.prezzo_venduto, (p) => p))) AS "Media venduto €"
-FROM "${CARTELLA}/Capi"
-GROUP BY marca
-SORT length(rows) DESC
-\`\`\`
+// Per un vault che parte da zero: la Base "Armadio" e il template "Capo",
+// gli stessi del tuo archivio. Se ci sono gia', non si toccano.
+const ARMADIO = `filters:
+  and:
+    - file.hasTag("capo")
+formulas:
+  margine: if(prezzo_vendita && prezzo_acquisto, prezzo_vendita - prezzo_acquisto, "")
+  giorni_posseduto: if(data_acquisto, (today() - date(data_acquisto)).days, "")
+  scarto_stima: 'if(prezzo_vendita && prezzo_stimato, ((prezzo_vendita - prezzo_stimato) / prezzo_stimato * 100).round(0).toString() + "%", "")'
+  banda: 'if(prezzo_min && prezzo_max, prezzo_min.toString() + "–" + prezzo_max.toString() + " €", "")'
+properties:
+  note.categoria:
+    displayName: Categoria
+  note.marca:
+    displayName: Marca
+  note.taglia:
+    displayName: Taglia
+  note.stato:
+    displayName: Stato
+  note.prezzo_vendita:
+    displayName: Prezzo vendita
+  note.prezzo_stimato:
+    displayName: Stima ALBA
+  note.link_vinted:
+    displayName: Vinted
+  note.giorni_vendita:
+    displayName: Giorni per vendere
+  note.data_vendita:
+    displayName: Venduto il
+  formula.margine:
+    displayName: Margine
+  formula.giorni_posseduto:
+    displayName: Giorni posseduto
+  formula.scarto_stima:
+    displayName: Rispetto alla stima
+  formula.banda:
+    displayName: Banda di mercato
+views:
+  - type: cards
+    name: Galleria
+    order:
+      - foto
+      - file.name
+      - marca
+      - taglia
+      - stato
+  - type: table
+    name: Tutti i capi
+    groupBy:
+      property: categoria
+      direction: ASC
+    order:
+      - file.name
+      - marca
+      - taglia
+      - colore
+      - condizione
+      - stato
+      - prezzo_vendita
+      - formula.margine
+    sort:
+      - property: file.name
+        direction: ASC
+  - type: table
+    name: Vendite
+    groupBy:
+      property: stato
+      direction: ASC
+    groupOrder:
+      - armadio
+      - in vendita
+      - venduto
+      - regalato
+    order:
+      - file.name
+      - marca
+      - prezzo_stimato
+      - prezzo_vendita
+  - type: kanban
+    name: Bacheca
+    groupBy:
+      property: note.stato
+      direction: ASC
+    groupOrder:
+      - armadio
+      - in vendita
+      - venduto
+      - regalato
+    order:
+      - file.name
+      - marca
+      - prezzo_stimato
+  - type: table
+    name: In vendita
+    filters:
+      and:
+        - stato == "in vendita"
+    order:
+      - file.name
+      - marca
+      - taglia
+      - prezzo_stimato
+      - formula.banda
+      - link_vinted
+    sort:
+      - property: aggiornato
+        direction: DESC
+  - type: table
+    name: Venduti
+    filters:
+      and:
+        - stato == "venduto"
+    order:
+      - file.name
+      - prezzo_acquisto
+      - prezzo_stimato
+      - prezzo_vendita
+      - formula.scarto_stima
+      - formula.margine
+      - giorni_vendita
+      - data_vendita
+    sort:
+      - property: data_vendita
+        direction: DESC
+    summaries:
+      prezzo_vendita: Sum
+      formula.margine: Sum
+      giorni_vendita: Average
 `;
 
-const MODELLO = `---
-id:
-nome: ""
-marca: ""
-taglia: ""
-condizione: ""
-stato: "bozza"
-prezzo_stimato:
-prezzo_min:
-prezzo_max:
-link_vinted: ""
-prezzo_pubblicato:
-data_pubblicazione: ""
-prezzo_venduto:
-giorni_vendita:
-data_vendita: ""
-tags: ["alba"]
+const TEMPLATE_CAPO = `---
+tags: [capo]
+categoria:
+marca:
+taglia:
+colore:
+materiale:
+condizione:
+stato: armadio
+stagione:
+prezzo_acquisto:
+prezzo_vendita:
+data_acquisto:
+foto:
 ---
-
-${INIZIO}
-# Capo aggiunto a mano
-${FINE}
-
-## Note mie
-
+## Note
 `;
 
 async function prepara(cors, deadline) {
   const fatti = [];
-  for (const [nome, contenuto] of [['Dashboard.md', DASHBOARD], ['Modello capo.md', MODELLO]]) {
-    const p = `${CARTELLA}/${nome}`;
+  for (const [nome, contenuto] of [['Armadio.base', ARMADIO], ['Template/Capo.md', TEMPLATE_CAPO]]) {
+    const p = PREFISSO + nome;
     if (await leggi(p, deadline)) continue;
     await scrivi(p, Buffer.from(contenuto, 'utf8').toString('base64'), null, `ALBA: ${nome}`, deadline);
     fatti.push(nome);
