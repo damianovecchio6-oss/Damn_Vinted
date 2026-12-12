@@ -13,6 +13,7 @@ const SUITE = [
   ['Gemini a freddo', 'gemini-freddo.js', 'il catalogo non si mangia il budget delle foto'],
   ['riserva per il ripiego', 'gemini-riserva.js', 'Gemini pieno non si mangia il tempo di Groq'],
   ['Gemini lento', 'gemini-lento.js', 'la sua deadline non uccide la richiesta: ripiega'],
+  ['il proprio Ollama', 'ollama.js', 'prima il PC di casa, poi il ripiego: spento e lento'],
   ['ricerca immagine', 'lens.js', 'multipart SerpApi, prezzi, errori'],
   ['ricerca online', 'ricerca.js', 'query, prezzi negli snippet, cache, errori'],
   ['interfaccia', 'ui.js', 'accessibilita, doppio invio, storico'],

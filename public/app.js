@@ -9,7 +9,7 @@
 let selFiles=[], selTone="amichevole e informale", lastAnalysis=null, currentItemId=null, lastThumbnail=null;
 let lastItemSig=null, lastAnnuncioText='', prevUrls=[], lastModel=null, lastProvider=null;
 // Quale foto ritrae l'etichetta, e cosa ci si e' letto sopra.
-let labelIndex=-1, lastEtichetta=null, lastLens=null, lastGemini=null;
+let labelIndex=-1, lastEtichetta=null, lastLens=null, lastGemini=null, lastOllama=null;
 
 const SCHEDE=['sole','foto','annuncio','prezzo','ricerca','storico','scanner'];
 let schedaCorrente='sole';
@@ -574,6 +574,9 @@ async function callAI(payload){
   // giusta: senza, "groq" da solo non distingue una chiave che manca da una
   // quota finita, e sono due problemi con due rimedi diversi.
   lastGemini=d.gemini||null;
+  // Idem per il proprio Ollama: PC spento e modello non installato si
+  // aggiustano in due modi diversi.
+  lastOllama=d.ollama||null;
   return d.text;
 }
 
@@ -1040,6 +1043,7 @@ function showModelUsed(){
   if(!el) return;
   el.textContent = lastModel
     ? `Analisi eseguita con ${lastModel}${lastProvider?' ('+lastProvider+')':''}`
+      + (lastOllama?` — Ollama non usato: ${lastOllama}`:'')
       + (lastGemini?` — Gemini non usato: ${lastGemini}`:'')
     : '';
 }
@@ -2054,6 +2058,7 @@ async function sxScansione(){
   lastAnalysis=analisi; lastEtichetta=letto.etichetta;
   sxChiudi(iFoto,'fatto', [analisi.tipo, analisi.brand].filter(campoLetto).join(' · ')
     + (letto.etichetta && etichettaUtile(letto.etichetta) ? ' · etichetta letta' : '')
+    + (lastOllama ? ` · Ollama non usato: ${lastOllama}` : '')
     + (lastGemini ? ` · Gemini non usato: ${lastGemini}` : ''));
 
   // Lens e' un lusso: dice il nome del modello, che e' la chiave della

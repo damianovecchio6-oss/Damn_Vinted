@@ -47,7 +47,7 @@ npm install     # solo playwright-core, i browser non vengono scaricati
 npm test
 ```
 
-859 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
+875 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
 quanti controlli sono passati ed esce con codice diverso da zero se qualcosa non
 torna. Le suite delle function girano offline, con `https` sostituito da uno
 stub, quindi non serve nessuna chiave per eseguirli. Quelle dell'interfaccia
@@ -105,6 +105,10 @@ senza di loro il sito continua a funzionare come prima.
 | `ALBA_PIN` | Chiude il sito dietro un codice: senza, chi ha l'indirizzo entra | No |
 | `SUPABASE_URL` | Il deposito: prezzi condivisi e tasto del codice | No |
 | `SUPABASE_SERVICE_KEY` | La chiave di servizio dello stesso progetto Supabase | No |
+| `OLLAMA_URL` | Il tuo Ollama (PC di casa via tunnel, o Ollama Cloud): provato per primo | No |
+| `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Il token che apre il tunnel del PC | Con `OLLAMA_URL` di casa |
+| `OLLAMA_API_KEY` | La chiave, se `OLLAMA_URL` e' Ollama Cloud | Con Ollama Cloud |
+| `OLLAMA_MODEL` | Il modello, foto e testo (default `qwen3-vl:8b`) | No |
 
 Su Vercel stanno in **Settings > Environment Variables**, e vale la stessa
 regola del riquadro: contano dal deploy dopo.
@@ -129,6 +133,39 @@ Piano gratuito: nessuna carta richiesta, con un tetto di richieste al giorno
 per modello. Se la quota finisce, la function ripiega su Groq da sola.
 Nota: sul piano gratuito Google usa i dati inviati per migliorare i propri
 prodotti. Sono foto di vestiti, ma e' giusto saperlo.
+
+### OLLAMA_URL — il tuo PC come primo cervello
+
+Con `OLLAMA_URL` impostata, ogni richiesta AI va prima al tuo Ollama, e solo se
+non risponde passa a Gemini/Groq come sempre. Lo chiama la function, non la
+pagina: quindi va bene anche dal telefono fuori casa, e la CSP non cambia.
+
+Ha una fetta del budget tutta sua (il 55%, al massimo 15s, cambiabili con
+`OLLAMA_QUOTA` e `OLLAMA_TIMEOUT_MS`); il resto e' del ripiego, che non resta
+mai a secco. PC spento o tunnel giu' (Cloudflare risponde `530`): la function
+se lo ricorda per due minuti e nel frattempo va diretta al ripiego. Lento non
+vuol dire spento: la richiesta dopo ci riprova. Sotto l'analisi c'e' scritto
+`ollama` quando ha risposto lui, e il perche' quando no.
+
+**Va su Vercel, non su Netlify**: su Netlify il budget e' 9s e la fetta di
+Ollama sarebbe 5s, troppo poca per un modello con visione su un PC normale.
+
+Da fare una volta sul PC:
+
+1. `ollama pull qwen3-vl:8b` (o un altro modello con visione, e lo metti in
+   `OLLAMA_MODEL`).
+2. Un tunnel HTTPS verso `localhost:11434`. Con Cloudflare (gratis, serve un
+   dominio su Cloudflare): `cloudflared tunnel create alba`, poi una route
+   `ollama.tuodominio.it` -> `http://localhost:11434`, con
+   `httpHostHeader: localhost` nell'ingress (Ollama rifiuta host sconosciuti).
+3. **La serratura**: Ollama non ha password, chi trova l'indirizzo usa il tuo
+   PC. In Cloudflare **Zero Trust > Access** proteggi `ollama.tuodominio.it`
+   con una policy *Service Auth*, crea un **Service Token** e metti id e
+   segreto in `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`.
+4. `OLLAMA_URL=https://ollama.tuodominio.it` su Vercel, e un deploy nuovo.
+
+In alternativa a casa tua: `OLLAMA_URL=https://ollama.com` e `OLLAMA_API_KEY`
+con la chiave di Ollama Cloud. Niente PC acceso, ma ha i suoi limiti.
 
 ### SERPAPI_KEY — identificazione del prodotto e agente di ricerca
 

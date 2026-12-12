@@ -9,6 +9,13 @@ const S = require('./lib/shared');
 const GROQ_KEY = S.GROQ_KEY;
 const GEMINI_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_KEY;
 
+// Il proprio Ollama, se c'e': un PC di casa raggiunto da un tunnel HTTPS
+// (Cloudflare Tunnel), oppure Ollama Cloud. Si prova per primo, e se non
+// risponde - PC spento, tunnel giu', modello lento - si passa a Gemini/Groq
+// come prima. E' la function a chiamarlo, non la pagina: cosi' funziona anche
+// dal telefono fuori casa, e la CSP resta com'e'.
+const OLLAMA = configOllama(process.env.OLLAMA_URL);
+
 const MAX_BODY = 6 * 1024 * 1024;   // 6MB, limite Netlify
 const MAX_PROMPT = 8000;            // caratteri
 const MAX_IMAGES = 4;
@@ -149,6 +156,17 @@ exports.handler = async (event) => {
     // Gemini con le stime di prezzo.
     const usaGemini = GEMINI_KEY && (kind === 'image' || !GROQ_KEY);
 
+    // Prima il proprio Ollama, dentro una fetta sua: il resto del budget e'
+    // del ripiego, che non deve mai restare a secco perche' il PC e' lento.
+    let notaOllama = '';
+    if (OLLAMA) {
+      const fetta = Math.min(OLLAMA.massimo, Math.round(TIMEOUT_MS * OLLAMA.quota));
+      const tuo = await tentaOllama(richiesta, kind, Math.min(deadline, Date.now() + fetta));
+      if (tuo.ok) return S.json(200, cors, { text: tuo.text, model: tuo.model, provider: 'ollama' });
+      notaOllama = tuo.motivo;
+      console.error(`Ollama non utilizzabile (${tuo.motivo}), ripiego sui modelli del sito`);
+    }
+
     // Il ripiego su Groq funziona, ma finora era muto: chi guardava vedeva
     // solo "groq" e non poteva distinguere "la chiave Gemini non c'e'" da
     // "Gemini ha risposto male". Due cose con rimedi opposti - metterla, o
@@ -196,6 +214,7 @@ exports.handler = async (event) => {
 
     if (!esito.ok) {
       const corpo = { error: esito.error };
+      if (notaOllama) corpo.ollama = notaOllama;
       if (esito.pesante) corpo.pesante = esito.pesante;
       if (esito.dettaglio) corpo.dettaglio = esito.dettaglio;
       return S.json(esito.status || 502, cors, corpo);
@@ -206,6 +225,7 @@ exports.handler = async (event) => {
     // Gemini era la scelta giusta ma non e' stato usato, il perche'.
     const risposta = { text: esito.text, model: esito.model, provider: esito.provider };
     if (notaGemini && esito.provider !== 'gemini') risposta.gemini = notaGemini;
+    if (notaOllama) risposta.ollama = notaOllama;
     return S.json(200, cors, risposta);
 
   } catch (e) {
@@ -217,6 +237,114 @@ exports.handler = async (event) => {
     return S.json(500, cors, { error: 'Errore interno del server' });
   }
 };
+
+/* ============================ OLLAMA ============================ */
+
+// Un modello solo per foto e testo, di default: su un PC di casa cambiare
+// modello vuol dire scaricarne uno dalla memoria e caricarne un altro, e sono
+// secondi che la fetta non ha. qwen3-vl legge le etichette e scrive bene.
+const OLLAMA_MODELLO = process.env.OLLAMA_MODEL || 'qwen3-vl:8b';
+const OLLAMA_MODELLI = {
+  image: process.env.OLLAMA_MODEL_VISION || OLLAMA_MODELLO,
+  text: process.env.OLLAMA_MODEL_TEXT || OLLAMA_MODELLO
+};
+// PC spento o tunnel giu': ce lo si ricorda per un po', o ogni foto pagherebbe
+// di nuovo l'attesa prima di arrivare al ripiego.
+const OLLAMA_SPENTO_TTL_MS = 2 * 60 * 1000;
+
+function configOllama(url) {
+  if (!url) return null;
+  let u;
+  try { u = new URL(url); } catch { console.error('OLLAMA_URL non e\' un indirizzo valido'); return null; }
+  // Solo HTTPS: la chiamata attraversa internet, e in chiaro porterebbe foto
+  // e token a chiunque stia in mezzo. Il tunnel l'HTTPS lo da' gratis.
+  if (u.protocol !== 'https:') { console.error('OLLAMA_URL deve essere https:// (usa un tunnel)'); return null; }
+  const headers = { 'Content-Type': 'application/json' };
+  // Ollama Cloud vuole la chiave come Bearer; un Ollama di casa dietro
+  // Cloudflare Access vuole il token di servizio. Ollama da solo non ha
+  // nessuna serratura: senza una delle due, chi trova l'indirizzo usa il PC.
+  if (process.env.OLLAMA_API_KEY) headers.Authorization = `Bearer ${process.env.OLLAMA_API_KEY}`;
+  if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
+    headers['CF-Access-Client-Id'] = process.env.CF_ACCESS_CLIENT_ID;
+    headers['CF-Access-Client-Secret'] = process.env.CF_ACCESS_CLIENT_SECRET;
+  }
+  return {
+    hostname: u.hostname,
+    port: u.port || undefined,
+    base: u.pathname.replace(/\/+$/, ''),
+    headers,
+    quota: Math.min(0.8, Math.max(0.1, Number(process.env.OLLAMA_QUOTA) || 0.55)),
+    massimo: Number(process.env.OLLAMA_TIMEOUT_MS) || 15000
+  };
+}
+
+function corpoOllama(richiesta, modello, conThink) {
+  const msg = { role: 'user', content: richiesta.prompt };
+  if (richiesta.images.length) msg.images = richiesta.images.map(i => i.base64);
+  const out = {
+    model: modello,
+    messages: [msg],
+    stream: false,
+    options: { temperature: richiesta.temperature, num_predict: richiesta.maxTokens },
+    // Resta in memoria piu' dei 5 minuti di default: fra una foto e l'annuncio
+    // passa tempo, e ricaricarlo costa piu' della risposta.
+    keep_alive: '30m'
+  };
+  // Qui il JSON e' garantito anche con le foto, come su Gemini.
+  if (richiesta.json) out.format = 'json';
+  // Il ragionamento ad alta voce si mangia la fetta: spento.
+  if (conThink) out.think = false;
+  return out;
+}
+
+function chiamataOllama(richiesta, modello, deadline, conThink = true) {
+  return richiestaHttp({
+    hostname: OLLAMA.hostname,
+    port: OLLAMA.port,
+    path: `${OLLAMA.base}/api/chat`,
+    method: 'POST',
+    headers: OLLAMA.headers
+  }, JSON.stringify(corpoOllama(richiesta, modello, conThink)), deadline);
+}
+
+// Non lancia mai: qualunque cosa vada storta e' solo un motivo per ripiegare.
+async function tentaOllama(richiesta, kind, deadline) {
+  if (S.cacheGet('ollama:spento', OLLAMA_SPENTO_TTL_MS)) return { ok: false, motivo: 'non raggiungibile (in cache)' };
+  const modello = OLLAMA_MODELLI[kind];
+  const spento = motivo => { S.cacheSet('ollama:spento', true); return { ok: false, motivo }; };
+  let res;
+  try {
+    res = await chiamataOllama(richiesta, modello, deadline);
+    // Un modello che non sa ragionare puo' rifiutare il campo think.
+    if (res.status === 400 && /think/i.test(res.body || '') && deadline - Date.now() >= MIN_ATTEMPT_MS) {
+      res = await chiamataOllama(richiesta, modello, deadline, false);
+    }
+  } catch (e) {
+    // Lento non e' spento: il PC risponde, e' solo il modello che pensa. Non
+    // lo si chiude fuori, ma intanto si ripiega.
+    if (e && e.code === 'AI_TIMEOUT') return { ok: false, motivo: 'non ha risposto in tempo' };
+    return spento('non raggiungibile');
+  }
+  // 502/530/1033: e' Cloudflare che dice "il tunnel c'e', il PC no".
+  if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 530) return spento(`HTTP ${res.status}: PC o tunnel giu'`);
+  if (res.status === 401 || res.status === 403) {
+    console.error(`Ollama ${res.status}: credenziali (OLLAMA_API_KEY / CF_ACCESS_*) rifiutate`);
+    return spento('credenziali rifiutate');
+  }
+  if (res.status === 404 && /model/i.test(res.body || '')) {
+    console.error(`Ollama: modello ${modello} non installato (ollama pull ${modello})`);
+    return { ok: false, motivo: `modello ${modello} non installato` };
+  }
+  if (res.status >= 400) {
+    console.error(`Ollama ${res.status} su ${modello}: ${(res.body || '').slice(0, 300)}`);
+    return { ok: false, motivo: `HTTP ${res.status}` };
+  }
+  let data;
+  try { data = JSON.parse(res.body); } catch { return { ok: false, motivo: 'risposta non JSON' }; }
+  const text = data && data.message && typeof data.message.content === 'string' ? data.message.content.trim() : '';
+  if (!text) return { ok: false, motivo: 'risposta vuota' };
+  return { ok: true, text, model: modello };
+}
 
 /* ============================ GEMINI ============================ */
 
