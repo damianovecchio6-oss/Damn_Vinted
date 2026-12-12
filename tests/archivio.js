@@ -58,6 +58,7 @@ const H = { origin: SITE, host: HOST, 'x-nf-client-connection-ip': '8.0.0.3' };
 const FOTO = 'data:image/jpeg;base64,' + Buffer.from('jpeg finto').toString('base64');
 const VOCE = {
   id: 'item_1765540000000_abcde', nome: 'Giacca trucker', marca: "Levi's", taglia: 'M', condizione: 'Ottime condizioni',
+  categoria: 'giacca di jeans', colore: 'blu', materiale: '100% cotone',
   titolo: "Giacca di jeans Levi's trucker M", descrizione: 'Denim blu, poco usata.', hashtag: '#levis #jeans',
   prezzoSuggerito: 35, rangeMin: 28, rangeMax: 42, consiglio: 'Fotografa l\'etichetta.',
   foto: FOTO, createdAt: Date.UTC(2026, 11, 12), updatedAt: Date.UTC(2026, 11, 12)
@@ -77,30 +78,33 @@ const VOCE = {
   check('senza token di sessione non si entra', senza.statusCode === 401, senza.statusCode);
   ({ r } = await manda({ azione: 'salva', voce: { id: '../../etc' } }));
   check('un id strano viene rifiutato', r.statusCode === 400);
-  ({ r } = await manda({ azione: 'salva', voce: Object.assign({}, VOCE, { nota: 'ALBA/Capi/../../.github/x.md' }) }));
+  ({ r } = await manda({ azione: 'salva', voce: Object.assign({}, VOCE, { nota: 'Capi/../.github/x.md' }) }));
   check('un percorso fuori dalla cartella viene rifiutato', r.statusCode === 400);
   check('e GitHub non viene nemmeno toccato', chiamate.length === 0, chiamate);
 
   console.log('\n-- la prima volta --');
   ({ r, b } = await manda({ azione: 'salva', voce: VOCE }));
-  check('nota creata', r.statusCode === 200 && /^ALBA\/Capi\/2026-12-12 Giacca trucker - Levi's \(abcde\)\.md$/.test(b.nota), b);
+  check('nota creata in Capi/', r.statusCode === 200 && /^Capi\/Giacca trucker - Levi's \(abcde\)\.md$/.test(b.nota), b);
   check('col token del vault', ultimoAuth === 'Bearer ghp_finto');
   const nota = repo[b.nota].testo;
-  check('foto caricata in ALBA/Foto', !!repo['ALBA/Foto/item_1765540000000_abcde.jpg'] && b.fotoNome === 'item_1765540000000_abcde.jpg');
-  check('campi in cima: stato annuncio, stima e banda',
-    /\nstato: "annuncio"\n/.test(nota) && /\nprezzo_stimato: 35\n/.test(nota) && /\nprezzo_min: 28\n/.test(nota), nota);
+  check('foto caricata in Foto/', !!repo['Foto/item_1765540000000_abcde.jpg'] && b.fotoNome === 'item_1765540000000_abcde.jpg');
+  check('i campi del template Capo: tag capo, categoria, colore, stato in vendita',
+    /^---\ntags: \["capo"\]\ncategoria: "giacca di jeans"\n/.test(nota) && /\ncolore: "blu"\n/.test(nota) && /\nstato: "in vendita"\n/.test(nota), nota);
+  check('e quelli della vendita: stima e banda',
+    true && /\nprezzo_stimato: 35\n/.test(nota) && /\nprezzo_min: 28\n/.test(nota), nota);
   check('la marca con l apostrofo resta YAML valido', /\nmarca: "Levi's"\n/.test(nota));
   check('annuncio e foto nel corpo', nota.includes("**Giacca di jeans Levi's trucker M**") && nota.includes('![[item_1765540000000_abcde.jpg|240]]'));
-  check('e uno spazio per te', nota.includes('## Note mie'));
+  check('e la sezione Note del template', nota.includes('\n## Note\n'));
+  check('la foto come nel tuo archivio', nota.includes('foto: "[[item_1765540000000_abcde.jpg]]"'));
   const notaPath = b.nota;
 
   console.log('\n-- tu la modifichi in Obsidian --');
   repo[notaPath].testo = repo[notaPath].testo
-    .replace('stato: "annuncio"', 'stato: "in vendita"')
+    .replace('prezzo_acquisto:', 'prezzo_acquisto: 12')
     .replace('link_vinted:', 'link_vinted: "https://www.vinted.it/items/123"')
-    .replace('prezzo_pubblicato:', 'prezzo_pubblicato: 39')
-    .replace('## Note mie\n', '## Note mie\n\nSpedita col pacco grande.\n')
-    .replace('tags: ["alba"]', 'tags: ["alba"]\nscaffale: "B2"');
+    .replace('tags: ["capo"]', 'tags:\n  - capo\n  - preferiti')
+    .replace('## Note\n', '## Note\n\nSpedita col pacco grande.\n')
+    .replace('aggiornato:', 'scaffale: B2\naggiornato:');
 
   console.log('\n-- il sito la aggiorna --');
   chiamate = [];
@@ -109,28 +113,34 @@ const VOCE = {
   ({ r, b } = await manda({ azione: 'salva', voce: dopo }));
   const agg = repo[notaPath].testo;
   check('stessa nota, nessun duplicato', r.statusCode === 200 && b.nota === notaPath
-    && Object.keys(repo).filter(k => k.startsWith('ALBA/Capi/')).length === 1, Object.keys(repo));
+    && Object.keys(repo).filter(k => k.startsWith('Capi/')).length === 1, Object.keys(repo));
   check('la foto non si ricarica', !chiamate.some(c => c.includes('Foto')), chiamate);
   check('la stima nuova entra', /\nprezzo_stimato: 37\n/.test(agg), agg);
-  check('lo stato tuo non torna indietro', /\nstato: "in vendita"\n/.test(agg), agg);
-  check('link e prezzo pubblicato restano', agg.includes('link_vinted: "https://www.vinted.it/items/123"') && /\nprezzo_pubblicato: 39\n/.test(agg));
-  check('un campo aggiunto a mano resta', agg.includes('scaffale: "B2"'));
+  check('link e prezzo di acquisto restano', agg.includes('link_vinted: "https://www.vinted.it/items/123"') && /\nprezzo_acquisto: 12\n/.test(agg), agg);
+  check('i tuoi tag restano, scritti come lista', agg.includes('tags: ["capo", "preferiti"]'), agg);
+  check('un campo aggiunto a mano resta', agg.includes('scaffale: "B2"'), agg);
   check('le tue note restano', agg.includes('Spedita col pacco grande.'));
   check('la foto resta nella nota', agg.includes('![[item_1765540000000_abcde.jpg|240]]'));
 
   console.log('\n-- venduto dal sito --');
   ({ r, b } = await manda({ azione: 'salva', voce: Object.assign({}, dopo, { esito: { venduto: true, prezzo: 33, giorni: 6, il: Date.UTC(2026, 11, 20) } }) }));
   const ven = repo[notaPath].testo;
-  check('stato venduto, con prezzo, giorni e data', /\nstato: "venduto"\n/.test(ven) && /\nprezzo_venduto: 33\n/.test(ven)
+  check('stato venduto, con prezzo, giorni e data', /\nstato: "venduto"\n/.test(ven) && /\nprezzo_vendita: 33\n/.test(ven)
     && /\ngiorni_vendita: 6\n/.test(ven) && ven.includes('data_vendita: "2026-12-20"'), ven);
   check('le tue note ancora li', ven.includes('Spedita col pacco grande.'));
   chiamate = [];
   ({ r, b } = await manda({ azione: 'salva', voce: Object.assign({}, dopo, { esito: { venduto: true, prezzo: 33, giorni: 6, il: Date.UTC(2026, 11, 20) } }) }));
   check('nulla di cambiato: non si scrive un commit vuoto', b.invariata === true && !chiamate.some(c => c.startsWith('PUT')), chiamate);
 
-  console.log('\n-- dashboard --');
+  console.log('\n-- regalato in Obsidian: il sito non lo tocca --');
+  repo[notaPath].testo = repo[notaPath].testo.replace('stato: "venduto"', 'stato: regalato');
+  ({ r, b } = await manda({ azione: 'salva', voce: Object.assign({}, dopo, { esito: { venduto: false, il: 1 } }) }));
+  check('resta regalato', /\nstato: "regalato"\n/.test(repo[notaPath].testo), repo[notaPath].testo);
+
+  console.log('\n-- vault nuovo: Base e template --');
   ({ r, b } = await manda({ azione: 'prepara' }));
-  check('dashboard e modello creati', r.statusCode === 200 && b.creati.length === 2 && repo['ALBA/Dashboard.md'].testo.includes('```dataview'), b);
+  check('Armadio.base e Template/Capo creati', r.statusCode === 200 && b.creati.length === 2
+    && repo['Armadio.base'].testo.includes('file.hasTag("capo")') && repo['Template/Capo.md'].testo.includes('stato: armadio'), b);
   ({ r, b } = await manda({ azione: 'prepara' }));
   check('la seconda volta non li riscrive', b.creati.length === 0, b);
 

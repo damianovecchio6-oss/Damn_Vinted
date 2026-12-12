@@ -1248,6 +1248,10 @@ Rispondi SOLO con questo JSON valido, senza backtick né markdown, nessun testo 
 
     upsertHistoryItem(itemIdFor(v('aNome'), v('aMarca')), {
       nome: v('aNome'), marca: v('aMarca'), taglia: v('aTaglia'), condizione: v('aCond'),
+      // Per l'archivio in Obsidian: sono i campi della nota del capo.
+      colore: v('aColore') || undefined, materiale: v('aMat') || undefined,
+      categoria: (lastAnalysis && lastAnalysis.tipo) || undefined,
+      stagione: (lastAnalysis && lastAnalysis.stagione) || undefined,
       titolo: d.titolo||'', descrizione: d.descrizione||'', hashtag: d.hashtag||'',
       foto: lastThumbnail || undefined
     });
@@ -1364,6 +1368,7 @@ Rispondi SOLO con questo JSON valido senza backtick ne markdown:
 
     upsertHistoryItem(itemIdFor(v('pNome'), v('pMarca')), {
       nome: v('pNome'), marca: v('pMarca'), condizione: v('pCond'),
+      categoria: v('pCat') || undefined,
       prezzoSuggerito: prezzo, rangeMin: rMin, rangeMax: rMax, consiglio: d.consiglio||'',
       foto: lastThumbnail || undefined
     });
@@ -2792,6 +2797,9 @@ function sxDisegna(){
   upsertHistoryItem(itemIdFor(sxNomeCapo(), sxVal(s.identita.marca)), {
     nome: sxNomeCapo(), marca: sxVal(s.identita.marca),
     taglia: sxVal(s.identita.taglia), condizione: sxVal(s.identita.condizione),
+    colore: sxVal(s.identita.colore) || undefined, materiale: sxVal(s.identita.materiale) || undefined,
+    categoria: sxVal(s.identita.tipo) || undefined,
+    stagione: (lastAnalysis && lastAnalysis.stagione) || undefined,
     prezzoSuggerito: prezzo === null ? undefined : prezzo,
     // Senza un numero singolo resta comunque la banda: e' quella che poi si
     // confronta con quanto il capo ha davvero venduto.

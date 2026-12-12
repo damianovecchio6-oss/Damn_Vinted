@@ -23,7 +23,7 @@ const { check, fine } = L.contatore();
     const ok = corpo => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(corpo) });
     if (b.azione === 'stato') return ok({ configurato });
     if (b.azione === 'prepara') return ok({ creati: ['Dashboard.md'] });
-    return ok({ nota: b.voce.nota || `ALBA/Capi/${b.voce.id}.md`, fotoNome: b.voce.foto ? b.voce.id + '.jpg' : b.voce.fotoNome });
+    return ok({ nota: b.voce.nota || `Capi/${b.voce.id}.md`, fotoNome: b.voce.foto ? b.voce.id + '.jpg' : b.voce.fotoNome });
   });
 
   await page.goto('http://127.0.0.1:8917/', { waitUntil: 'load' });
@@ -44,7 +44,7 @@ const { check, fine } = L.contatore();
   check('le due voci arretrate partono da sole', salvate.length === 2, salvate.length);
   check('con la miniatura, la prima volta', salvate.find(m => m.voce.id === 'item_1_aaaaa').voce.foto === 'data:image/jpeg;base64,AAAA');
   const voci = await page.evaluate(() => JSON.parse(localStorage.getItem('vintedAiHistory')));
-  check('la voce ricorda dove sta la nota', voci.find(v => v.id === 'item_1_aaaaa').nota === 'ALBA/Capi/item_1_aaaaa.md', voci);
+  check('la voce ricorda dove sta la nota', voci.find(v => v.id === 'item_1_aaaaa').nota === 'Capi/item_1_aaaaa.md', voci);
   check('segnarla non la rende "modificata"', voci.every(v => v.updatedAt === 2), voci.map(v => v.updatedAt));
   await page.waitForFunction(() => /in pari/.test(document.getElementById('archivioStato').textContent), null, { timeout: 3000 });
   check('e lo storico dice che Obsidian e in pari', true);
@@ -55,7 +55,7 @@ const { check, fine } = L.contatore();
   await page.waitForFunction(() => { const v = JSON.parse(localStorage.getItem('vintedAiHistory')).find(x => x.id === 'item_1_aaaaa'); return v.archiviataIl >= v.updatedAt; }, null, { timeout: 8000 });
   const agg = mandati.find(m => m.azione === 'salva');
   check('parte da solo dopo il salvataggio', !!agg && agg.voce.prezzoSuggerito === 45, agg);
-  check('verso la stessa nota', agg && agg.voce.nota === 'ALBA/Capi/item_1_aaaaa.md');
+  check('verso la stessa nota', agg && agg.voce.nota === 'Capi/item_1_aaaaa.md');
   check('e senza rimandare la foto', agg && agg.voce.foto === undefined);
 
   console.log('\n-- Archivia tutto --');
