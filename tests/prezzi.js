@@ -59,6 +59,17 @@ const { check, fine } = L.contatore();
   check('e piu\' pesa piu\' tira', bordo > await q([10, 20, 30], [1, 1, 5], 0.5), [await q([10, 20, 30], [1, 1, 5], 0.5), bordo]);
   check('lo stesso peso in mezzo invece se lo prende tutto', await q([10, 20, 30], [1, 50, 1], 0.5) === 20, await q([10, 20, 30], [1, 50, 1], 0.5));
 
+  console.log('\n-- la marca conta piu\' del tipo --');
+  const pert = (prove) => page.evaluate((pr) => {
+    const p = pr.map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 30, valuta: '€' } }));
+    sxValuta(p, { marca: { v: 'Supreme', f: 'tu' }, tipo: { v: 'giubbotto con cappuccio in pelliccia sintetica', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return p.map(x => x.pertinente);
+  }, prove);
+  const conMarca = await pert(['Giubbotto Supreme pelliccia', 'Giubbotto pelliccia sintetica donna', 'Giubbotto stile Supreme', 'Supreme jacket replica']);
+  check('con la marca trovata, un giubbotto qualsiasi non conta', JSON.stringify(conMarca) === '[true,false,false,false]', conMarca);
+  const senzaMarca = await pert(['Giubbotto pelliccia sintetica donna', 'Piumino nero']);
+  check('se nessuno nomina la marca, resta il tipo', JSON.stringify(senzaMarca) === '[true,false]', senzaMarca);
+
   console.log('\n-- quanto vale una prova --');
   const condizioni = await valuta([
     { titolo: 'Felpa Carhartt nuovo con cartellino', prezzo: 70 },
