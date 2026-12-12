@@ -593,7 +593,7 @@ body.guidaAperta{overflow:hidden}
   -webkit-tap-highlight-color:transparent;
   transition:transform .3s var(--sp),border-color .25s var(--sp);
 }
-.installBtn[hidden]{display:none}
+.installBtn[hidden],#btnArchivio[hidden]{display:none}
 .installBtn:active{transform:scale(.94)}
 .installBtn:hover,.installBtn:focus-visible{border-color:var(--t)}
 .installBtn:focus-visible{outline:2px solid var(--t);outline-offset:2px}
@@ -1065,6 +1065,9 @@ body:not(.home) .mPasseggio{animation:none;transform:translateX(16px);pointer-ev
       <div class="ct">🗂️ Storico Annunci</div>
       <div style="font-size:14px;color:var(--mu);margin-bottom:16px;letter-spacing:-.01em">Salvato solo su questo dispositivo — non è sincronizzato altrove.</div>
       <button class="btn" id="btnExportStorico" style="margin-bottom:8px" data-az="esportaStorico">⬇ Esporta lo storico</button>
+      <!-- Compare solo se il server ha l'archivio Obsidian (VAULT_*). -->
+      <button class="btn" id="btnArchivio" style="margin-bottom:8px" data-az="archiviaTutto" hidden>📓 Archivia tutto in Obsidian</button>
+      <div id="archivioStato" style="font-size:13px;color:var(--mu);margin-bottom:10px;letter-spacing:-.01em" aria-live="polite" hidden></div>
       <button class="btn" style="background:rgba(255,69,58,.1);border:1px solid rgba(255,69,58,.34);color:#ff9a92;box-shadow:none" data-az="clearHistoryConfirm">🗑️ Cancella tutto lo storico</button>
       <!-- Come sono andati davvero i capi gia' venduti: si riempie da solo
            quando ci sono abbastanza esiti segnati, e resta via finche' no. -->

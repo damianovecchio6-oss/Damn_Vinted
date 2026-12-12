@@ -326,6 +326,7 @@ function inviaHttp(opzioni, payload, deadline) {
 
     const req = https.request({
       hostname: opzioni.hostname,
+      port: opzioni.port,
       path: opzioni.path,
       method: opzioni.method,
       agent,

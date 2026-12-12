@@ -15,8 +15,8 @@ let latenzaCatalogo = 0, quotaFinita = false, vuota = false, pieni = [];
 let partite = [];   // cosa e' partito, e a che punto del budget
 
 const CATALOGO = { models: [
-  { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
-  { name: 'models/gemini-3.7-flash', supportedGenerationMethods: ['generateContent'] }
+  { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+  { name: 'models/gemini-3.9-flash', supportedGenerationMethods: ['generateContent'] }
 ]};
 const RISPOSTA = JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"tipo":"giacca"}' }] } }] });
 
@@ -84,7 +84,7 @@ async function analizza(ip) {
   // Il numero che conta: prima erano fino a 4000ms buttati qui.
   check('e partono entro il tetto, non entro il budget', foto && foto.quando < 2000, foto);
   check('col nome noto, visto che il catalogo ha taciuto',
-    JSON.parse(r.body).model === 'gemini-2.5-flash', JSON.parse(r.body).model);
+    JSON.parse(r.body).model === 'gemini-3.8-flash', JSON.parse(r.body).model);
 
   // E la ragione per cui il catalogo non e' stato tolto di mezzo: quando fa in
   // tempo, e' lui a scegliere - e sceglie meglio di un nome cablato.
@@ -92,7 +92,7 @@ async function analizza(ip) {
   latenzaCatalogo = 0;
   r = await analizza('7.7.7.2');
   check('sceglie il flash piu recente, non il default',
-    JSON.parse(r.body).model === 'gemini-3.7-flash', JSON.parse(r.body).model);
+    JSON.parse(r.body).model === 'gemini-3.9-flash', JSON.parse(r.body).model);
 
   // Senza chiave Groq, un fallimento di Gemini non ha ripieghi: quello che
   // resta e' il messaggio, ed e' l'unica cosa che l'utente vedra'.
@@ -112,21 +112,21 @@ async function analizza(ip) {
     /foto|immagine/i.test(d.error) && !/troppo/i.test(d.error), d.error);
   vuota = false;
 
-  // Il guasto visto sul sito: gemini-3.8-flash rispondeva 503 "high demand,
+  // Il guasto visto sul sito: gemini-4.0-flash rispondeva 503 "high demand,
   // usually temporary" e la function abbandonava Gemini intero, quando nel
   // catalogo c'erano altri modelli liberi. Un modello pieno non e' un modello
   // rotto, ed e' il caso in cui cambiare modello e' l'unica cosa che funziona.
   console.log('\n-- un modello pieno non ferma tutto --');
-  pieni = ['gemini-3.8-flash'];
+  pieni = ['gemini-4.0-flash'];
   r = await analizza('7.7.7.5');
   d = JSON.parse(r.body);
   check('non si arrende al primo 503', r.statusCode === 200, r.statusCode + ' ' + String(r.body).slice(0, 120));
-  check('passa al modello successivo del catalogo', d.model && d.model !== 'gemini-3.8-flash', d.model);
+  check('passa al modello successivo del catalogo', d.model && d.model !== 'gemini-4.0-flash', d.model);
 
   // E se sono pieni tutti: lo si dice per quello che e', e soprattutto non si
   // scrive in cache "non esiste nessun modello" - fra cinque minuti sarebbe
   // falso, e intanto ogni richiesta si prenderebbe la bugia senza provare.
-  pieni = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-2.5-flash'];
+  pieni = ['gemini-4.0-flash', 'gemini-3.9-flash', 'gemini-3.8-flash'];
   r = await analizza('7.7.7.6');
   d = JSON.parse(r.body);
   check('tutti pieni: lo dice come sovraccarico, non come "nessun modello"',

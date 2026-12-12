@@ -20,6 +20,7 @@ netlify/functions/claude.js   proxy verso i modelli AI (Groq / Gemini)
 netlify/functions/lens.js     ricerca per immagine (Google Lens via SerpApi)
 netlify/functions/ricerca.js  ricerca testuale online, lo strumento dell'agente
 netlify/functions/mercato.js  gli esiti condivisi e il tasto del codice
+netlify/functions/archivio.js lo storico come note nel vault Obsidian (GitHub)
 netlify/functions/lib/        codice condiviso dalle function
 supabase/001_mercato.sql      le tabelle del mercato condiviso, da eseguire una volta
 tests/                        suite di test, nessun framework
@@ -47,7 +48,7 @@ npm install     # solo playwright-core, i browser non vengono scaricati
 npm test
 ```
 
-859 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
+916 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
 quanti controlli sono passati ed esce con codice diverso da zero se qualcosa non
 torna. Le suite delle function girano offline, con `https` sostituito da uno
 stub, quindi non serve nessuna chiave per eseguirli. Quelle dell'interfaccia
@@ -105,6 +106,13 @@ senza di loro il sito continua a funzionare come prima.
 | `ALBA_PIN` | Chiude il sito dietro un codice: senza, chi ha l'indirizzo entra | No |
 | `SUPABASE_URL` | Il deposito: prezzi condivisi e tasto del codice | No |
 | `SUPABASE_SERVICE_KEY` | La chiave di servizio dello stesso progetto Supabase | No |
+| `VAULT_GITHUB_TOKEN` | Scrive le note nel vault Obsidian (repo GitHub privato) | No |
+| `VAULT_REPO` | Il repo del vault, `utente/nome` | Con il token |
+| `VAULT_BRANCH` / `VAULT_DIR` | Ramo (default `main`) e cartella nel vault (default `ALBA`) | No |
+| `OLLAMA_URL` | Il tuo Ollama (PC di casa via tunnel, o Ollama Cloud): provato per primo | No |
+| `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Il token che apre il tunnel del PC | Con `OLLAMA_URL` di casa |
+| `OLLAMA_API_KEY` | La chiave, se `OLLAMA_URL` e' Ollama Cloud | Con Ollama Cloud |
+| `OLLAMA_MODEL` | Fissa il modello; senza, sceglie fra quelli installati (qwen3-vl > gemma4 > mimo > altri con visione) | No |
 
 Su Vercel stanno in **Settings > Environment Variables**, e vale la stessa
 regola del riquadro: contano dal deploy dopo.
@@ -129,6 +137,84 @@ Piano gratuito: nessuna carta richiesta, con un tetto di richieste al giorno
 per modello. Se la quota finisce, la function ripiega su Groq da sola.
 Nota: sul piano gratuito Google usa i dati inviati per migliorare i propri
 prodotti. Sono foto di vestiti, ma e' giusto saperlo.
+
+### OLLAMA_URL — il tuo PC come primo cervello
+
+Con `OLLAMA_URL` impostata, ogni richiesta AI va prima al tuo Ollama, e solo se
+non risponde passa a Gemini/Groq come sempre. Lo chiama la function, non la
+pagina: quindi va bene anche dal telefono fuori casa, e la CSP non cambia.
+
+Ha una fetta del budget tutta sua (il 55%, al massimo 15s, cambiabili con
+`OLLAMA_QUOTA` e `OLLAMA_TIMEOUT_MS`); il resto e' del ripiego, che non resta
+mai a secco. PC spento o tunnel giu' (Cloudflare risponde `530`): la function
+se lo ricorda per due minuti e nel frattempo va diretta al ripiego. Lento non
+vuol dire spento: la richiesta dopo ci riprova. Sotto l'analisi c'e' scritto
+`ollama` quando ha risposto lui, e il perche' quando no.
+
+**Va su Vercel, non su Netlify**: su Netlify il budget e' 9s e la fetta di
+Ollama sarebbe 5s, troppo poca per un modello con visione su un PC normale.
+
+Da fare una volta sul PC:
+
+1. `ollama pull qwen3-vl:8b`. La function chiede a Ollama cosa c'e' installato
+   e sceglie da sola, in quest'ordine: qwen3-vl, gemma4, qwen-vl, gemma3, mimo,
+   altri con visione. Se c'e' solo un modello senza visione, le foto vanno al
+   ripiego e il testo resta a lui.
+2. Un tunnel HTTPS verso `localhost:11434`. Con Cloudflare (gratis, serve un
+   dominio su Cloudflare): `cloudflared tunnel create alba`, poi una route
+   `ollama.tuodominio.it` -> `http://localhost:11434`, con
+   `httpHostHeader: localhost` nell'ingress (Ollama rifiuta host sconosciuti).
+3. **La serratura**: Ollama non ha password, chi trova l'indirizzo usa il tuo
+   PC. In Cloudflare **Zero Trust > Access** proteggi `ollama.tuodominio.it`
+   con una policy *Service Auth*, crea un **Service Token** e metti id e
+   segreto in `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`.
+4. `OLLAMA_URL=https://ollama.tuodominio.it` su Vercel, e un deploy nuovo.
+
+In alternativa a casa tua: `OLLAMA_URL=https://ollama.com` e `OLLAMA_API_KEY`
+con la chiave di Ollama Cloud. Niente PC acceso, ma ha i suoi limiti.
+
+### VAULT_* — l'archivio in Obsidian
+
+Ogni capo dello storico diventa una nota nel tuo vault, da sola: a ogni
+salvataggio (annuncio, stima, ricerca, scanner, "venduto") la pagina la manda
+alla function `archivio`, che la scrive sul repo GitHub del vault. Obsidian la
+vede al primo pull. Funziona a PC spento e dal telefono.
+
+```
+ALBA/Capi/2026-12-12 Giacca trucker - Levi's (abcde).md
+ALBA/Foto/item_....jpg
+ALBA/Dashboard.md        in vendita, bozze, venduti, incasso per mese, per marca
+ALBA/Modello capo.md     per aggiungere un capo a mano
+```
+
+In cima a ogni nota ci sono i campi per Dataview (`stato`, `prezzo_stimato`,
+`prezzo_min/max`, `prezzo_venduto`, `giorni_vendita`, `data_vendita`, ...).
+La nota e' di due mani, e il sito non ti cancella niente:
+
+- scrive solo fra `<!-- alba:inizio -->` e `<!-- alba:fine -->`: sotto,
+  `## Note mie` e tutto quello che aggiungi resta;
+- `stato` va solo avanti (bozza > annuncio > in vendita > venduto): se in
+  Obsidian l'hai messo "in vendita", il sito non lo riporta indietro;
+- `link_vinted`, `prezzo_pubblicato`, `data_pubblicazione` sono tuoi; un campo
+  che il sito non conosce resta; un campo che il sito ha vuoto non cancella il
+  tuo.
+
+Le voci rimaste indietro (rete giu', GitHub lento) partono da sole quando
+riapri lo storico; **📓 Archivia tutto in Obsidian** porta in pari tutto e la
+prima volta crea Dashboard e modello. Senza `VAULT_*` i tasti non compaiono.
+
+Da fare una volta:
+
+1. Obsidian: crea un vault (per esempio `ALBA Vault`).
+2. GitHub: crea un repo **privato** vuoto, per esempio `alba-vault`.
+3. In Obsidian installa i plugin **Obsidian Git** e **Dataview**
+   (Impostazioni > Plugin della community). Con Obsidian Git collega il vault
+   al repo e attiva *Auto pull on startup* e un *auto pull* ogni pochi minuti.
+   Sul telefono stesso plugin, stesso repo.
+4. GitHub > Settings > Developer settings > **Fine-grained tokens**: token con
+   accesso **solo** a `alba-vault`, permesso *Contents: Read and write*.
+5. Su Vercel: `VAULT_GITHUB_TOKEN` = il token, `VAULT_REPO` = `tuoutente/alba-vault`,
+   poi un deploy nuovo.
 
 ### SERPAPI_KEY — identificazione del prodotto e agente di ricerca
 
