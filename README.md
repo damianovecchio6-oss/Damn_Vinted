@@ -20,6 +20,7 @@ netlify/functions/claude.js   proxy verso i modelli AI (Groq / Gemini)
 netlify/functions/lens.js     ricerca per immagine (Google Lens via SerpApi)
 netlify/functions/ricerca.js  ricerca testuale online, lo strumento dell'agente
 netlify/functions/mercato.js  gli esiti condivisi e il tasto del codice
+netlify/functions/archivio.js lo storico come note nel vault Obsidian (GitHub)
 netlify/functions/lib/        codice condiviso dalle function
 supabase/001_mercato.sql      le tabelle del mercato condiviso, da eseguire una volta
 tests/                        suite di test, nessun framework
@@ -47,7 +48,7 @@ npm install     # solo playwright-core, i browser non vengono scaricati
 npm test
 ```
 
-875 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
+916 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
 quanti controlli sono passati ed esce con codice diverso da zero se qualcosa non
 torna. Le suite delle function girano offline, con `https` sostituito da uno
 stub, quindi non serve nessuna chiave per eseguirli. Quelle dell'interfaccia
@@ -105,6 +106,9 @@ senza di loro il sito continua a funzionare come prima.
 | `ALBA_PIN` | Chiude il sito dietro un codice: senza, chi ha l'indirizzo entra | No |
 | `SUPABASE_URL` | Il deposito: prezzi condivisi e tasto del codice | No |
 | `SUPABASE_SERVICE_KEY` | La chiave di servizio dello stesso progetto Supabase | No |
+| `VAULT_GITHUB_TOKEN` | Scrive le note nel vault Obsidian (repo GitHub privato) | No |
+| `VAULT_REPO` | Il repo del vault, `utente/nome` | Con il token |
+| `VAULT_BRANCH` / `VAULT_DIR` | Ramo (default `main`) e cartella nel vault (default `ALBA`) | No |
 | `OLLAMA_URL` | Il tuo Ollama (PC di casa via tunnel, o Ollama Cloud): provato per primo | No |
 | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Il token che apre il tunnel del PC | Con `OLLAMA_URL` di casa |
 | `OLLAMA_API_KEY` | La chiave, se `OLLAMA_URL` e' Ollama Cloud | Con Ollama Cloud |
@@ -168,6 +172,49 @@ Da fare una volta sul PC:
 
 In alternativa a casa tua: `OLLAMA_URL=https://ollama.com` e `OLLAMA_API_KEY`
 con la chiave di Ollama Cloud. Niente PC acceso, ma ha i suoi limiti.
+
+### VAULT_* — l'archivio in Obsidian
+
+Ogni capo dello storico diventa una nota nel tuo vault, da sola: a ogni
+salvataggio (annuncio, stima, ricerca, scanner, "venduto") la pagina la manda
+alla function `archivio`, che la scrive sul repo GitHub del vault. Obsidian la
+vede al primo pull. Funziona a PC spento e dal telefono.
+
+```
+ALBA/Capi/2026-12-12 Giacca trucker - Levi's (abcde).md
+ALBA/Foto/item_....jpg
+ALBA/Dashboard.md        in vendita, bozze, venduti, incasso per mese, per marca
+ALBA/Modello capo.md     per aggiungere un capo a mano
+```
+
+In cima a ogni nota ci sono i campi per Dataview (`stato`, `prezzo_stimato`,
+`prezzo_min/max`, `prezzo_venduto`, `giorni_vendita`, `data_vendita`, ...).
+La nota e' di due mani, e il sito non ti cancella niente:
+
+- scrive solo fra `<!-- alba:inizio -->` e `<!-- alba:fine -->`: sotto,
+  `## Note mie` e tutto quello che aggiungi resta;
+- `stato` va solo avanti (bozza > annuncio > in vendita > venduto): se in
+  Obsidian l'hai messo "in vendita", il sito non lo riporta indietro;
+- `link_vinted`, `prezzo_pubblicato`, `data_pubblicazione` sono tuoi; un campo
+  che il sito non conosce resta; un campo che il sito ha vuoto non cancella il
+  tuo.
+
+Le voci rimaste indietro (rete giu', GitHub lento) partono da sole quando
+riapri lo storico; **📓 Archivia tutto in Obsidian** porta in pari tutto e la
+prima volta crea Dashboard e modello. Senza `VAULT_*` i tasti non compaiono.
+
+Da fare una volta:
+
+1. Obsidian: crea un vault (per esempio `ALBA Vault`).
+2. GitHub: crea un repo **privato** vuoto, per esempio `alba-vault`.
+3. In Obsidian installa i plugin **Obsidian Git** e **Dataview**
+   (Impostazioni > Plugin della community). Con Obsidian Git collega il vault
+   al repo e attiva *Auto pull on startup* e un *auto pull* ogni pochi minuti.
+   Sul telefono stesso plugin, stesso repo.
+4. GitHub > Settings > Developer settings > **Fine-grained tokens**: token con
+   accesso **solo** a `alba-vault`, permesso *Contents: Read and write*.
+5. Su Vercel: `VAULT_GITHUB_TOKEN` = il token, `VAULT_REPO` = `tuoutente/alba-vault`,
+   poi un deploy nuovo.
 
 ### SERPAPI_KEY — identificazione del prodotto e agente di ricerca
 

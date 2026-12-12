@@ -62,7 +62,7 @@ function sw(n, opzioni){
   // all'altra. Aspetta che il giro si fermi, o sfarfallerebbe a ogni scatto.
   entrataQuandoTiFermi();
 
-  if(n==='storico'){ renderHistory(); sincronizzaImpostazioni(); }
+  if(n==='storico'){ renderHistory(); sincronizzaImpostazioni(); recuperaArchivio(); }
   if(n==='ricerca') prefillRicerca();
   if(n==='scanner') syncUploadUI();
 
@@ -2935,6 +2935,7 @@ function upsertHistoryItem(id, patch){
     arr.unshift(Object.assign({id, createdAt: Date.now(), updatedAt: Date.now()}, dati));
   }
   saveHistoryArr(arr);
+  archiviaPresto(id);
   return arr;
 }
 
@@ -2993,6 +2994,133 @@ function esportaStorico(){
   // sono piu' di quanto serva a chiunque per premere Salva.
   setTimeout(()=>URL.revokeObjectURL(url), 120000);
   toast('⬇ Storico esportato: ' + voci.length + (voci.length===1 ? ' voce' : ' voci'));
+}
+
+/* ===== ARCHIVIO OBSIDIAN =====
+   Ogni voce dello storico diventa una nota nel vault, da sola: a ogni
+   salvataggio la voce va in coda, e qualche istante dopo parte verso la
+   function, che la scrive sul repo GitHub del vault. Se il server non ha
+   l'archivio configurato non succede niente, e i tasti restano nascosti.
+   Le voci rimaste indietro (rete giu', GitHub lento) si recuperano da sole la
+   prossima volta che si apre lo storico. */
+const ARCHIVIO_URL='/api/archivio';
+const ARCHIVIO_PREPARATO='albaArchivioPreparato';
+let archivioAttivo=null, archivioTimer=null, archivioInCorso=false, archivioAvvisato=false;
+const archivioCoda=new Set();
+
+async function archivioStato(){
+  if(archivioAttivo!==null) return archivioAttivo;
+  try{
+    const d=await chiamaEndpoint(ARCHIVIO_URL,{azione:'stato'});
+    archivioAttivo=!!d.configurato;
+  }catch(e){
+    // Rete giu' non vuol dire "non configurato": si richiede la prossima volta.
+    mostraArchivio(false);
+    return false;
+  }
+  mostraArchivio(archivioAttivo);
+  return archivioAttivo;
+}
+
+function mostraArchivio(si){
+  const b=document.getElementById('btnArchivio');
+  if(b) b.hidden=!si;
+  const st=document.getElementById('archivioStato');
+  if(st){
+    st.hidden=!si;
+    if(si){
+      const indietro=daArchiviare().length;
+      st.textContent=indietro ? `📓 ${indietro} ${indietro===1?'capo':'capi'} da portare in Obsidian` : '📓 Obsidian è in pari con lo storico';
+    }
+  }
+}
+
+function daArchiviare(){
+  return loadHistory().filter(v=>!v.archiviataIl || v.archiviataIl < (v.updatedAt||v.createdAt||0));
+}
+
+function archiviaPresto(id){
+  if(archivioAttivo===false) return;
+  archivioCoda.add(id);
+  clearTimeout(archivioTimer);
+  archivioTimer=setTimeout(svuotaArchivio, 1500);
+}
+
+// Quello che torna dal server (dove sta la nota, come si chiama la foto) si
+// scrive sulla voce SENZA toccare updatedAt e senza rimetterla in coda: non e'
+// una modifica del capo, e' solo il ricordo di dove e' finito.
+function segnaArchiviata(id, dati){
+  const arr=loadHistory();
+  const i=arr.findIndex(x=>x.id===id);
+  if(i<0) return;
+  arr[i]=Object.assign({}, arr[i], dati);
+  saveHistoryArr(arr);
+}
+
+async function svuotaArchivio(){
+  if(archivioInCorso || !archivioCoda.size) return;
+  if(!(await archivioStato())){ archivioCoda.clear(); return; }
+  archivioInCorso=true;
+  let errori=0;
+  try{
+    for(const id of [...archivioCoda]){
+      archivioCoda.delete(id);
+      const voce=loadHistory().find(x=>x.id===id);
+      if(!voce) continue;
+      const invio=Object.assign({}, voce);
+      // La miniatura viaggia una volta sola.
+      if(voce.fotoNome) delete invio.foto;
+      try{
+        const d=await chiamaEndpoint(ARCHIVIO_URL,{azione:'salva', voce:invio});
+        segnaArchiviata(id,{ nota:d.nota, fotoNome:d.fotoNome||voce.fotoNome||undefined, archiviataIl:Date.now() });
+      }catch(e){
+        errori++;
+        if(e.nonConfigurato){ archivioAttivo=false; mostraArchivio(false); archivioCoda.clear(); break; }
+      }
+    }
+  }finally{
+    archivioInCorso=false;
+  }
+  if(errori && !archivioAvvisato){
+    archivioAvvisato=true;
+    toast('📓 Obsidian non raggiungibile: riprovo quando riapri lo storico', 3500);
+  }
+  // Niente renderHistory qui: ridisegnerebbe sotto le dita un modulo "venduto"
+  // che stai compilando. Il segno 📓 compare al prossimo giro.
+  mostraArchivio(archivioAttivo);
+  if(archivioCoda.size) svuotaArchivio();
+}
+
+// Aprendo lo storico: si recupera quello che e' rimasto indietro.
+async function recuperaArchivio(){
+  if(!(await archivioStato())) return;
+  const indietro=daArchiviare();
+  if(!indietro.length) return;
+  indietro.forEach(v=>archivioCoda.add(v.id));
+  svuotaArchivio();
+}
+
+async function archiviaTutto(btn){
+  if(!(await archivioStato())){ toast('Archivio Obsidian non configurato sul server'); return; }
+  if(btn) btn.disabled=true;
+  try{
+    // Dashboard e modello della nota, la prima volta.
+    if(!localStorage.getItem(ARCHIVIO_PREPARATO)){
+      const d=await chiamaEndpoint(ARCHIVIO_URL,{azione:'prepara'});
+      localStorage.setItem(ARCHIVIO_PREPARATO,'1');
+      if(d.creati && d.creati.length) toast('📓 Creati nel vault: '+d.creati.join(', '));
+    }
+    const voci=daArchiviare();
+    if(!voci.length){ toast('📓 Obsidian è già in pari'); return; }
+    voci.forEach(v=>archivioCoda.add(v.id));
+    archivioAvvisato=false;
+    toast(`📓 Porto ${voci.length} ${voci.length===1?'capo':'capi'} in Obsidian…`);
+    await svuotaArchivio();
+  }catch(e){
+    toast('⚠️ '+e.message);
+  }finally{
+    if(btn) btn.disabled=false;
+  }
 }
 
 function fmtDate(ts){
@@ -3391,7 +3519,7 @@ function renderHistory(voci){
           : '')}
       ${item.consiglio ? `<div class="hSub" style="margin-top:6px">💡 ${esc(item.consiglio)}</div>` : ''}
       ${esitoHtml(item)}
-      <div class="hDate">${fmtDate(item.updatedAt||item.createdAt)}</div>
+      <div class="hDate">${fmtDate(item.updatedAt||item.createdAt)}${item.archiviataIl && item.archiviataIl >= (item.updatedAt||0) ? ' · 📓 in Obsidian' : ''}</div>
     </div>
   `;}).join('');
 }
@@ -3665,6 +3793,7 @@ const AZIONI = {
   usaRicercaPerPrezzo: () => usaRicercaPerPrezzo(),
   usaLensPerPrezzo:    () => usaLensPerPrezzo(),
   esportaStorico:      () => esportaStorico(),
+  archiviaTutto:       (el) => archiviaTutto(el),
   esitoChiedi:         (el, arg) => esitoChiedi(arg),
   esitoNonVenduto:     (el, arg) => esitoSegna(arg, { venduto:false, il: Date.now() }),
   esitoSalva:          (el, arg) => esitoSalva(arg),
