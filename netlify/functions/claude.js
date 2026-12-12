@@ -240,14 +240,46 @@ exports.handler = async (event) => {
 
 /* ============================ OLLAMA ============================ */
 
-// Un modello solo per foto e testo, di default: su un PC di casa cambiare
-// modello vuol dire scaricarne uno dalla memoria e caricarne un altro, e sono
-// secondi che la fetta non ha. qwen3-vl legge le etichette e scrive bene.
-const OLLAMA_MODELLO = process.env.OLLAMA_MODEL || 'qwen3-vl:8b';
-const OLLAMA_MODELLI = {
-  image: process.env.OLLAMA_MODEL_VISION || OLLAMA_MODELLO,
-  text: process.env.OLLAMA_MODEL_TEXT || OLLAMA_MODELLO
+// Quale modello usare lo decide quello che hai installato: si chiede a Ollama
+// l'elenco (/api/tags) e si prende il primo che compare in quest'ordine. Uno
+// solo per foto e testo: su un PC di casa cambiare modello vuol dire toglierne
+// uno dalla memoria e caricarne un altro, e sono secondi che la fetta non ha.
+// Le env var scavalcano la scelta.
+const OLLAMA_FISSI = {
+  image: process.env.OLLAMA_MODEL_VISION || process.env.OLLAMA_MODEL || '',
+  text: process.env.OLLAMA_MODEL_TEXT || process.env.OLLAMA_MODEL || ''
 };
+const OLLAMA_PREFERITI = [/qwen3[.\d]*-vl/i, /gemma-?4/i, /qwen[\d.]*-?vl/i, /gemma-?3/i, /mimo/i, /llava|minicpm-v|moondream|vision|-vl\b/i];
+const OLLAMA_DEFAULT = 'qwen3-vl:8b';
+const OLLAMA_TAGS_TTL_MS = 10 * 60 * 1000;
+
+function sceltaOllama(installati, kind) {
+  for (const p of OLLAMA_PREFERITI) {
+    const trovato = installati.find(n => p.test(n));
+    if (trovato) return trovato;
+  }
+  // Senza un modello con visione le foto non si possono fare; il testo si',
+  // con qualunque modello ci sia.
+  if (kind === 'text' && installati.length) return installati[0];
+  return '';
+}
+
+async function modelloOllama(kind, deadline) {
+  if (OLLAMA_FISSI[kind]) return OLLAMA_FISSI[kind];
+  let installati = S.cacheGet('ollama:tags', OLLAMA_TAGS_TTL_MS);
+  if (!installati) {
+    const res = await richiestaHttp({
+      hostname: OLLAMA.hostname, port: OLLAMA.port, path: `${OLLAMA.base}/api/tags`,
+      method: 'GET', headers: OLLAMA.headers
+    }, null, Math.min(deadline, Date.now() + 2500));
+    if (res.status !== 200) return { status: res.status, body: res.body };
+    try { installati = (JSON.parse(res.body).models || []).map(m => m.name || m.model).filter(Boolean); }
+    catch { installati = []; }
+    if (installati.length) S.cacheSet('ollama:tags', installati);
+  }
+  return sceltaOllama(installati, kind);
+}
+
 // PC spento o tunnel giu': ce lo si ricorda per un po', o ogni foto pagherebbe
 // di nuovo l'attesa prima di arrivare al ripiego.
 const OLLAMA_SPENTO_TTL_MS = 2 * 60 * 1000;
@@ -310,13 +342,20 @@ function chiamataOllama(richiesta, modello, deadline, conThink = true) {
 // Non lancia mai: qualunque cosa vada storta e' solo un motivo per ripiegare.
 async function tentaOllama(richiesta, kind, deadline) {
   if (S.cacheGet('ollama:spento', OLLAMA_SPENTO_TTL_MS)) return { ok: false, motivo: 'non raggiungibile (in cache)' };
-  const modello = OLLAMA_MODELLI[kind];
   const spento = motivo => { S.cacheSet('ollama:spento', true); return { ok: false, motivo }; };
-  let res;
+  let res, modello;
   try {
-    res = await chiamataOllama(richiesta, modello, deadline);
+    modello = await modelloOllama(kind, deadline);
+    // L'elenco non e' arrivato: la risposta di /api/tags passa dagli stessi
+    // controlli di quella vera, qui sotto.
+    if (typeof modello === 'object') { res = modello; modello = '?'; }
+    else if (!modello) {
+      console.error(`Ollama: nessun modello con visione installato (ollama pull ${OLLAMA_DEFAULT})`);
+      return { ok: false, motivo: 'nessun modello con visione installato' };
+    }
+    if (!res) res = await chiamataOllama(richiesta, modello, deadline);
     // Un modello che non sa ragionare puo' rifiutare il campo think.
-    if (res.status === 400 && /think/i.test(res.body || '') && deadline - Date.now() >= MIN_ATTEMPT_MS) {
+    if (modello !== '?' && res.status === 400 && /think/i.test(res.body || '') && deadline - Date.now() >= MIN_ATTEMPT_MS) {
       res = await chiamataOllama(richiesta, modello, deadline, false);
     }
   } catch (e) {
@@ -333,6 +372,7 @@ async function tentaOllama(richiesta, kind, deadline) {
   }
   if (res.status === 404 && /model/i.test(res.body || '')) {
     console.error(`Ollama: modello ${modello} non installato (ollama pull ${modello})`);
+    S.cacheSet('ollama:tags', null);
     return { ok: false, motivo: `modello ${modello} non installato` };
   }
   if (res.status >= 400) {
@@ -370,7 +410,7 @@ const GEMINI_HOST = 'generativelanguage.googleapis.com';
 // riparte da un nome noto invece di rispondere "nessun modello", che e' un
 // errore dove bastava un tentativo.
 const CATALOG_WAIT_MS = 1200;
-const MODEL_GEMINI = 'gemini-2.5-flash';
+const MODEL_GEMINI = 'gemini-3.8-flash';
 
 const NON_TESTUALI = /embedding|aqa|imagen|veo|tts|native-audio|live-|image-generation/i;
 

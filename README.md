@@ -108,7 +108,7 @@ senza di loro il sito continua a funzionare come prima.
 | `OLLAMA_URL` | Il tuo Ollama (PC di casa via tunnel, o Ollama Cloud): provato per primo | No |
 | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Il token che apre il tunnel del PC | Con `OLLAMA_URL` di casa |
 | `OLLAMA_API_KEY` | La chiave, se `OLLAMA_URL` e' Ollama Cloud | Con Ollama Cloud |
-| `OLLAMA_MODEL` | Il modello, foto e testo (default `qwen3-vl:8b`) | No |
+| `OLLAMA_MODEL` | Fissa il modello; senza, sceglie fra quelli installati (qwen3-vl > gemma4 > mimo > altri con visione) | No |
 
 Su Vercel stanno in **Settings > Environment Variables**, e vale la stessa
 regola del riquadro: contano dal deploy dopo.
@@ -152,8 +152,10 @@ Ollama sarebbe 5s, troppo poca per un modello con visione su un PC normale.
 
 Da fare una volta sul PC:
 
-1. `ollama pull qwen3-vl:8b` (o un altro modello con visione, e lo metti in
-   `OLLAMA_MODEL`).
+1. `ollama pull qwen3-vl:8b`. La function chiede a Ollama cosa c'e' installato
+   e sceglie da sola, in quest'ordine: qwen3-vl, gemma4, qwen-vl, gemma3, mimo,
+   altri con visione. Se c'e' solo un modello senza visione, le foto vanno al
+   ripiego e il testo resta a lui.
 2. Un tunnel HTTPS verso `localhost:11434`. Con Cloudflare (gratis, serve un
    dominio su Cloudflare): `cloudflared tunnel create alba`, poi una route
    `ollama.tuodominio.it` -> `http://localhost:11434`, con

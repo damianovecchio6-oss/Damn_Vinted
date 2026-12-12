@@ -8,6 +8,7 @@ const https = require('https');
 const { EventEmitter } = require('events');
 
 let scena = 'ok', partite = [], ultimoCorpo = null, ultimiHeader = null;
+let installati = ['mimo-v2.6:9b', 'qwen3-vl:8b', 'llama3.3:70b'];
 const OK_GROQ = JSON.stringify({ choices: [{ message: { content: '{"tipo":"da groq"}' } }] });
 const OK_OLLAMA = JSON.stringify({ model: 'qwen3-vl:8b', message: { role: 'assistant', content: '{"tipo":"da ollama"}' }, done: true });
 
@@ -19,13 +20,18 @@ https.request = function (opts, cb) {
   req.end = function () {
     const ollama = opts.hostname === 'ollama.esempio.it';
     partite.push(ollama ? 'ollama' : 'groq');
-    if (ollama) { ultimoCorpo = JSON.parse(req._p); ultimiHeader = opts.headers; }
+    if (ollama && req._p) { ultimoCorpo = JSON.parse(req._p); ultimiHeader = opts.headers; }
     const rispondi = (status, corpo) => {
       if (morto) return;
       const res = new EventEmitter();
       res.statusCode = status; res.setEncoding = () => {};
       cb(res); res.emit('data', corpo); res.emit('end');
     };
+    if (ollama && opts.path === '/api/tags') {
+      if (scena === 'ok') setImmediate(() => rispondi(200, JSON.stringify({ models: installati.map(name => ({ name })) })));
+      else if (scena === 'spento') setImmediate(() => rispondi(530, 'error code: 1033'));
+      return req;
+    }
     if (!ollama) {
       setImmediate(() => opts.path === '/openai/v1/models'
         ? rispondi(200, JSON.stringify({ data: [{ id: 'openai/gpt-oss-120b' }] }))
@@ -69,11 +75,22 @@ const FOTO = { type: 'image', prompt: 'guarda', images: [{ base64: 'AAA', mime: 
   let { r, b } = await manda();
   check('risponde Ollama', r.statusCode === 200 && b.provider === 'ollama', b);
   check('e Groq non viene chiamato', !partite.includes('groq'), partite);
+  check('fra quelli installati sceglie qwen3-vl, non mimo', b.model === 'qwen3-vl:8b' && ultimoCorpo.model === 'qwen3-vl:8b', b.model);
   check('le foto arrivano come base64 nel messaggio', ultimoCorpo.messages[0].images[0] === 'AAA', ultimoCorpo);
   check('JSON chiesto, ragionamento spento, niente stream',
     ultimoCorpo.format === 'json' && ultimoCorpo.think === false && ultimoCorpo.stream === false, ultimoCorpo);
   check('porta il token di Cloudflare Access',
     ultimiHeader['CF-Access-Client-Id'] === 'id-finto' && ultimiHeader['CF-Access-Client-Secret'] === 'segreto-finto');
+
+  console.log('\n-- quello che c e installato --');
+  const S = require(L.funzione('lib/shared.js'));
+  S.cacheSet('ollama:tags', null); installati = ['mimo-v2.6:9b', 'llama3.3:70b'];
+  ({ r, b } = await manda());
+  check('con solo mimo, usa mimo', b.provider === 'ollama' && b.model === 'mimo-v2.6:9b', b);
+  S.cacheSet('ollama:tags', null); installati = ['llama3.3:70b'];
+  ({ r, b } = await manda());
+  check('senza un modello con visione, le foto vanno al ripiego', b.provider === 'groq' && /visione/.test(b.ollama || ''), b);
+  S.cacheSet('ollama:tags', null); installati = ['qwen3-vl:8b'];
 
   console.log('\n-- il PC e spento --');
   scena = 'spento';
@@ -84,7 +101,7 @@ const FOTO = { type: 'image', prompt: 'guarda', images: [{ base64: 'AAA', mime: 
   check('la volta dopo non lo si richiama', !partite.includes('ollama') && b.provider === 'groq', partite);
 
   console.log('\n-- il PC e lento --');
-  require(L.funzione('lib/shared.js')).cacheSet('ollama:spento', false);
+  S.cacheSet('ollama:spento', false);
   scena = 'lento';
   let durata;
   ({ r, b, durata } = await manda());
