@@ -128,7 +128,11 @@ const TUOI = ['prezzo_acquisto', 'data_acquisto', 'link_vinted', 'prezzo_vendita
 
 function testo(v, tetto) {
   if (typeof v !== 'string') return '';
-  return v.replace(/\r/g, '').trim().slice(0, tetto || 120);
+  const t = v.replace(/\r/g, '').trim();
+  // "Non identificato" e' l'analisi che non sa: in Obsidian e' un campo vuoto,
+  // che poi riempi tu, non un valore da filtrare in Armadio.
+  if (/^(non (identificat[oa]|visibile|indicat[oa])|n\/?d|sconosciut[oa]|-+)$/i.test(t)) return '';
+  return t.slice(0, tetto || 120);
 }
 function numero(v) {
   const n = Number(v);

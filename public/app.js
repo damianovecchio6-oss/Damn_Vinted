@@ -1867,6 +1867,8 @@ function renderRicerca(senzaRapporto){
   upsertHistoryItem(itemIdFor(lastRicerca.capo.nome, lastRicerca.capo.marca), {
     nome: lastRicerca.capo.nome, marca: lastRicerca.capo.marca,
     taglia: lastRicerca.capo.taglia, condizione: lastRicerca.capo.condizione,
+    fiducia: fiducia.livello,
+    foto: lastThumbnail || undefined,
     prezzoSuggerito: prezzo === null ? undefined : prezzo,
     rangeMin: prezzo !== null && rMin !== null ? rMin : (u ? u.q1 : undefined),
     rangeMax: prezzo !== null && rMax !== null ? rMax : (u ? u.q3 : undefined),
@@ -2395,6 +2397,19 @@ function sxValuta(prove, identita){
     // esito, e pesarlo per poi rimettere il peso a 1 piu' avanti vuol dire
     // che il prossimo fattore che si aggiunge va ricordato in due posti.
     p.peso=p.mercato==='usato' ? sxPesoDi(p, condCapo) : 1;
+  }
+  // Una parola del tipo ("giubbotto") basta a far entrare un giubbotto
+  // qualsiasi: con una marca nota e almeno un risultato che la nomina, conta
+  // solo chi la nomina davvero - e non come "stile X" o replica. Senza, un
+  // Supreme finisce stimato come un giubbotto da mercatino.
+  const marca=sxVal(identita.marca).toLowerCase().trim();
+  if(!marca) return;
+  const m=marca.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const falso=new RegExp(`\\b(replica|fake|falso|falsa|imitazione|tarocc\\w*)\\b|\\b(stile|simil|tipo|ispirat\\w*|inspired|like)\\s+${m}`,'i');
+  const testo=p=>`${p.titolo||''} ${p.snippet||''}`.toLowerCase();
+  for(const p of prove) if(falso.test(testo(p))) p.pertinente=false;
+  if(prove.some(p=>p.pertinente && testo(p).includes(marca))){
+    for(const p of prove) if(!testo(p).includes(marca)) p.pertinente=false;
   }
 }
 

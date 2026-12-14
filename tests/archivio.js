@@ -137,6 +137,12 @@ const VOCE = {
   ({ r, b } = await manda({ azione: 'salva', voce: Object.assign({}, dopo, { esito: { venduto: false, il: 1 } }) }));
   check('resta regalato', /\nstato: "regalato"\n/.test(repo[notaPath].testo), repo[notaPath].testo);
 
+  console.log('\n-- "Non identificato" resta vuoto --');
+  const ignota = { id: 'item_9_ignot', nome: 'giubbotto', marca: 'Supreme', taglia: 'Non identificato', colore: 'non visibile', updatedAt: 1 };
+  ({ r, b } = await manda({ azione: 'salva', voce: ignota }));
+  const ign = Object.keys(repo).find(k => k.includes('(ignot)'));
+  check('taglia e colore ignoti diventano campi vuoti', ign && /\ntaglia:\n/.test(repo[ign].testo) && /\ncolore:\n/.test(repo[ign].testo), ign && repo[ign].testo);
+
   console.log('\n-- vault nuovo: Base e template --');
   ({ r, b } = await manda({ azione: 'prepara' }));
   check('Armadio.base e Template/Capo creati', r.statusCode === 200 && b.creati.length === 2
