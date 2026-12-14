@@ -83,6 +83,41 @@ const { check, fine } = L.contatore();
   const lv = await pertDi('Louis Vuitton', ['Borsa Louis Vuitton non replica, originale', 'Borsa Louis Vuitton replica']);
   check('"non replica" non e\' una replica', JSON.stringify(lv) === '[true,false]', lv);
 
+  console.log('\n-- pagine elenco, modello, capi ricercati --');
+  const conLink = (marca, modello, righe) => page.evaluate(([mc, md, rr]) => {
+    const p = rr.map(([titolo, link, valore]) => ({ titolo, link, snippet: '', fonte: '', prezzo: { valore, valuta: '€' } }));
+    sxValuta(p, { marca: { v: mc, f: 'tu' }, modello: md ? { v: md, f: 'lente' } : null, tipo: { v: 'piumino', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return { conta: p.map(x => x.pertinente && !x.elenco), m: sxMercato(p) };
+  }, [marca, modello, righe]);
+  const el = await conLink('Moncler', null, [
+    ['Piumino Moncler Maya', 'https://www.vinted.it/items/1-moncler-maya', 400],
+    ['Piumini Moncler', 'https://www.vinted.it/catalog/2536/brand/6539-moncler', 85],
+    ['The North Face nuptse | Acquisti Online su eBay', 'https://www.ebay.it/b/x/57988', 160],
+    ['Moncler in tutta Italia', 'https://www.subito.it/annunci-italia/vendita/usato/?q=moncler', 90],
+    ['Piumino Moncler', 'https://www.ebay.it/itm/1234', 350]]);
+  check('le pagine elenco non entrano nella stima', JSON.stringify(el.conta) === '[true,false,false,false,true]', el.conta);
+  const mod = await conLink('Moncler', 'Moncler Maya piumino', [
+    ['Moncler Maya nero', 'https://www.vinted.it/items/1', 450],
+    ['Moncler Maya blu', 'https://www.vinted.it/items/2', 500],
+    ['Moncler Maya grigio', 'https://www.vinted.it/items/4', 480],
+    ['Moncler gilet', 'https://www.vinted.it/items/3', 120]]);
+  check('col modello confermato, un altro Moncler non conta', JSON.stringify(mod.conta) === '[true,true,true,false]', mod.conta);
+  const modRaro = await conLink('Moncler', 'Moncler Grenoble Xyz', [
+    ['Moncler Maya nero', 'https://www.vinted.it/items/1', 450],
+    ['Moncler gilet', 'https://www.vinted.it/items/3', 120]]);
+  check('un modello che nessuno nomina non svuota la stima', JSON.stringify(modRaro.conta) === '[true,true]', modRaro.conta);
+  const hype = await page.evaluate(() => [
+    sxRicercato('Supreme', { mediana: 380 }, { mediana: 500 }),
+    sxRicercato('Zara', { mediana: 380 }, { mediana: 500 }),
+    sxRicercato('Nike', { mediana: 700 }, { mediana: 500 }),
+    sxRicercato('Moncler', { mediana: 266 }, { mediana: 1670 }),
+    /NON e' un tetto/.test(sxNotaNuovo({ ricercato: true })) && /tetto/.test(sxNotaNuovo({ ricercato: false }))]);
+  check('Supreme che tiene il prezzo e\' ricercato', hype[0] === true, hype);
+  check('Zara allo stesso rapporto no', hype[1] === false, hype);
+  check('qualunque marca sopra il nuovo e\' ricercata', hype[2] === true, hype);
+  check('un usato molto sotto il nuovo non lo e\'', hype[3] === false, hype);
+  check('per i ricercati il nuovo non e\' piu\' un tetto', hype[4] === true, hype);
+
   console.log('\n-- quanto vale una prova --');
   const condizioni = await valuta([
     { titolo: 'Felpa Carhartt nuovo con cartellino', prezzo: 70 },
