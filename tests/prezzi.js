@@ -69,6 +69,19 @@ const { check, fine } = L.contatore();
   check('con la marca trovata, un giubbotto qualsiasi non conta', JSON.stringify(conMarca) === '[true,false,false,false]', conMarca);
   const senzaMarca = await pert(['Giubbotto pelliccia sintetica donna', 'Piumino nero']);
   check('se nessuno nomina la marca, resta il tipo', JSON.stringify(senzaMarca) === '[true,false]', senzaMarca);
+  const pertDi = (marca, prove) => page.evaluate(([mc, pr]) => {
+    const p = pr.map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 300, valuta: '€' } }));
+    sxValuta(p, { marca: { v: mc, f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return p.map(x => x.pertinente);
+  }, [marca, prove]);
+  const stone = await pertDi('Stone Island', ['Giacca Stone Island', 'Giacca Stone-Island', 'Giacca StoneIsland', 'Giacca stile Stone Island', 'Giacca nera']);
+  check('la marca conta comunque sia scritta', JSON.stringify(stone) === '[true,true,true,false,false]', stone);
+  const arc = await pertDi("Arc'teryx", ['Giacca Arcteryx Beta', 'Giacca Arc’teryx Beta', 'Giacca impermeabile']);
+  check('apostrofi diversi sono la stessa marca', JSON.stringify(arc) === '[true,true,false]', arc);
+  const dg = await pertDi('Dolce & Gabbana', ['Giacca Dolce e Gabbana', 'Giacca Dolce&Gabbana', 'Giacca bianca']);
+  check('"&" ed "e" sono la stessa marca', JSON.stringify(dg) === '[true,true,false]', dg);
+  const lv = await pertDi('Louis Vuitton', ['Borsa Louis Vuitton non replica, originale', 'Borsa Louis Vuitton replica']);
+  check('"non replica" non e\' una replica', JSON.stringify(lv) === '[true,false]', lv);
 
   console.log('\n-- quanto vale una prova --');
   const condizioni = await valuta([
