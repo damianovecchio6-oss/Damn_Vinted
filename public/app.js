@@ -2152,9 +2152,39 @@ function sxDescrivi(id){
 
 /* ============ 2. L'INDAGINE: cercare finche' i conti tornano ============ */
 
+// eBay prima di tutto: e' gratis, non consuma le ricerche di SerpApi e da'
+// annunci veri uno per uno, non pagine elenco. Se eBay non e' configurato
+// (501) lo si ricorda e la scansione va avanti come prima, senza dirlo a
+// schermo ogni volta.
+const EBAY_URL='/api/ebay';
+let sxEbaySpento=false;
+async function sxEbay(identita, prove){
+  if(sxEbaySpento) return;
+  const marca=sxVal(identita.marca), tipo=sxVal(identita.tipo), modello=sxVal(identita.modello);
+  if(!marca && !modello) return;
+  // Prima il nome piu' preciso; se trova poco, si allarga a marca + tipo.
+  const query=[...new Set([modello || [marca,tipo].join(' '), [marca,tipo].join(' ')]
+    .map(q=>q.replace(/\s+/g,' ').trim()).filter(Boolean))];
+  for(const q of query){
+    const i=sxPasso(`Cerco su eBay: ${q}`);
+    try{
+      const d=await chiamaEndpoint(EBAY_URL,{ query:q });
+      const trovati=(Array.isArray(d.risultati)?d.risultati:[]).filter(r=>r&&r.titolo&&!prove.some(p=>p.titolo===r.titolo));
+      trovati.forEach(r=>prove.push(Object.assign({}, r)));
+      sxChiudi(i,'fatto',`${trovati.length} annunci eBay con prezzo`);
+      if(trovati.length>=5) return;
+    }catch(e){
+      if(e && e.nonConfigurato){ sxEbaySpento=true; sxChiudi(i,'fatto','eBay non configurato'); return; }
+      sxChiudi(i,'ko', e.message);
+      return;
+    }
+  }
+}
+
 async function sxIndagine(identita){
   const prove=[], correlate=[];
   let ricerche=0, lacuna=null, medianaPrima=null, motivoStop='', erroreRicerca=null;
+  await sxEbay(identita, prove);
 
   for(let giro=1; giro<=SX_MAX_GIRI && ricerche<SX_MAX_RICERCHE; giro++){
     const quante=Math.min(giro===1?SX_QUERY_PRIMO_GIRO:1, SX_MAX_RICERCHE-ricerche);

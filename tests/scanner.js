@@ -96,8 +96,31 @@ const NEGOZIO = (titolo, prezzo) => ({
     });
   });
 
+  // eBay: di base "non configurato" (501), come un sito senza chiavi.
+  let ebayRisultati = null; const ebayPost = [];
+  await page.route('**/api/ebay', async route => {
+    ebayPost.push(JSON.parse(route.request().postData()));
+    if (!ebayRisultati) return route.fulfill({ status: 501, contentType: 'application/json', body: JSON.stringify({ error: 'eBay non configurato' }) });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ query: 'x', tipo: 'ebay', risultati: ebayRisultati, correlate: [], prezzi: null }) });
+  });
+
   await L.senzaGuida(page);
   await page.goto('http://127.0.0.1:8893/', { waitUntil: 'load' });
+
+  console.log('\n-- eBay, la fonte gratuita --');
+  ebayRisultati = [1, 2, 3, 4, 5].map(i => ({ titolo: 'Carhartt WIP Chase Sweat ' + i, fonte: 'eBay', link: 'https://www.ebay.it/itm/' + i, snippet: 'annuncio eBay · Usato', prezzo: { valore: 40 + i, valuta: '€' } }));
+  const daEbay = await page.evaluate(async () => {
+    sxEbaySpento = false; const prove = [];
+    await sxEbay({ marca: { v: 'Carhartt', f: 'tu' }, tipo: { v: 'felpa', f: 'tu' }, modello: null }, prove);
+    sxValuta(prove, { marca: { v: 'Carhartt', f: 'tu' }, tipo: { v: 'felpa', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return { n: prove.length, usato: prove.every(p => p.mercato === 'usato' && !p.elenco) };
+  });
+  check('gli annunci eBay entrano come usato, uno per uno', daEbay.n === 5 && daEbay.usato, daEbay);
+  check('con abbastanza annunci basta una ricerca eBay', ebayPost.length === 1, ebayPost);
+  ebayRisultati = null; ebayPost.length = 0;
+  const spento = await page.evaluate(async () => { sxEbaySpento = false; const p = []; await sxEbay({ marca: { v: 'Nike', f: 'tu' }, tipo: { v: 'felpa', f: 'tu' } }, p); await sxEbay({ marca: { v: 'Nike', f: 'tu' }, tipo: { v: 'felpa', f: 'tu' } }, p); return sxEbaySpento; });
+  check('senza chiavi eBay si spegne e non si richiama', spento === true && ebayPost.length === 1, ebayPost.length);
+  await page.evaluate(() => { sxPassi = []; sxRenderPassi(); });
   const reset = () => { aiPost = []; ricPost = []; lensPost = []; };
   const attendiFine = () => page.waitForFunction(() => !document.getElementById('btnSx').disabled, null, { timeout: 40000 });
   const attendiRapporto = () => page.waitForSelector('#rSx:not([style*="display: none"])', { timeout: 40000 });

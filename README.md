@@ -109,6 +109,7 @@ senza di loro il sito continua a funzionare come prima.
 | `VAULT_GITHUB_TOKEN` | Scrive le note nel vault Obsidian (repo GitHub privato) | No |
 | `VAULT_REPO` | Il repo del vault, `utente/nome` | Con il token |
 | `VAULT_BRANCH` / `VAULT_DIR` | Ramo (default `main`) e cartella nel vault (default: la radice) | No |
+| `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` | Le chiavi Production di un'app su developer.ebay.com: annunci usati veri di eBay Italia per la stima, gratis | No |
 | `OLLAMA_URL` | Il tuo Ollama (PC di casa via tunnel, o Ollama Cloud): provato per primo | No |
 | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Il token che apre il tunnel del PC | Con `OLLAMA_URL` di casa |
 | `OLLAMA_API_KEY` | La chiave, se `OLLAMA_URL` e' Ollama Cloud | Con Ollama Cloud |
