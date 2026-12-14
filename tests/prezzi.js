@@ -69,13 +69,26 @@ const { check, fine } = L.contatore();
   check('con la marca trovata, un giubbotto qualsiasi non conta', JSON.stringify(conMarca) === '[true,false,false,false]', conMarca);
   const senzaMarca = await pert(['Giubbotto pelliccia sintetica donna', 'Piumino nero']);
   check('se nessuno nomina la marca, resta il tipo', JSON.stringify(senzaMarca) === '[true,false]', senzaMarca);
+  const pertDi = (marca, prove) => page.evaluate(([mc, pr]) => {
+    const p = pr.map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 300, valuta: '€' } }));
+    sxValuta(p, { marca: { v: mc, f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return p.map(x => x.pertinente);
+  }, [marca, prove]);
+  const stone = await pertDi('Stone Island', ['Giacca Stone Island', 'Giacca Stone-Island', 'Giacca StoneIsland', 'Giacca stile Stone Island', 'Giacca nera']);
+  check('la marca conta comunque sia scritta', JSON.stringify(stone) === '[true,true,true,false,false]', stone);
+  const arc = await pertDi("Arc'teryx", ['Giacca Arcteryx Beta', 'Giacca Arc’teryx Beta', 'Giacca impermeabile']);
+  check('apostrofi diversi sono la stessa marca', JSON.stringify(arc) === '[true,true,false]', arc);
+  const dg = await pertDi('Dolce & Gabbana', ['Giacca Dolce e Gabbana', 'Giacca Dolce&Gabbana', 'Giacca bianca']);
+  check('"&" ed "e" sono la stessa marca', JSON.stringify(dg) === '[true,true,false]', dg);
+  const lv = await pertDi('Louis Vuitton', ['Borsa Louis Vuitton non replica, originale', 'Borsa Louis Vuitton replica']);
+  check('"non replica" non e\' una replica', JSON.stringify(lv) === '[true,false]', lv);
 
   console.log('\n-- quanto vale una prova --');
   const condizioni = await valuta([
-    { titolo: 'Felpa Carhartt nuovo con cartellino', prezzo: 70 },
-    { titolo: 'Felpa Carhartt ottime condizioni', prezzo: 40 },
-    { titolo: 'Felpa Carhartt buone condizioni', prezzo: 35 },
-    { titolo: 'Felpa Carhartt soddisfacente', prezzo: 25 }
+    { titolo: 'Giacca Carhartt nuovo con cartellino', prezzo: 70 },
+    { titolo: 'Giacca Carhartt ottime condizioni', prezzo: 40 },
+    { titolo: 'Giacca Carhartt buone condizioni', prezzo: 35 },
+    { titolo: 'Giacca Carhartt soddisfacente', prezzo: 25 }
   ]);
   check('il peso scende man mano che la condizione si allontana dalla tua',
     condizioni.pesi[1] > condizioni.pesi[2] && condizioni.pesi[2] > condizioni.pesi[0] && condizioni.pesi[0] === condizioni.pesi[3],
@@ -83,19 +96,19 @@ const { check, fine } = L.contatore();
   check('e conta quanti hanno davvero la stessa condizione', condizioni.usato.stessaCond === 1, condizioni.usato.stessaCond);
 
   const eta = await valuta([
-    { titolo: 'Felpa Carhartt A', prezzo: 40, eta: { testo: '5 giorni fa', giorni: 5 } },
-    { titolo: 'Felpa Carhartt B', prezzo: 41, eta: { testo: '2 mesi fa', giorni: 60 } },
-    { titolo: 'Felpa Carhartt C', prezzo: 42, eta: { testo: '10 mesi fa', giorni: 300 } },
-    { titolo: 'Felpa Carhartt D', prezzo: 43, eta: { testo: '3 anni fa', giorni: 1100 } }
+    { titolo: 'Giacca Carhartt A', prezzo: 40, eta: { testo: '5 giorni fa', giorni: 5 } },
+    { titolo: 'Giacca Carhartt B', prezzo: 41, eta: { testo: '2 mesi fa', giorni: 60 } },
+    { titolo: 'Giacca Carhartt C', prezzo: 42, eta: { testo: '10 mesi fa', giorni: 300 } },
+    { titolo: 'Giacca Carhartt D', prezzo: 43, eta: { testo: '3 anni fa', giorni: 1100 } }
   ]);
   check('un annuncio pesa meno man mano che invecchia',
     eta.pesi[0] > eta.pesi[1] && eta.pesi[1] > eta.pesi[2] && eta.pesi[2] > eta.pesi[3], eta.pesi);
   check('e una data che manca non vale come una data vecchia',
-    (await valuta([{ titolo: 'Felpa Carhartt A', prezzo: 40 }])).pesi[0] > eta.pesi[3]);
+    (await valuta([{ titolo: 'Giacca Carhartt A', prezzo: 40 }])).pesi[0] > eta.pesi[3]);
 
   const venduto = await valuta([
-    { titolo: 'Felpa Carhartt A', prezzo: 40 },
-    { titolo: 'Felpa Carhartt B venduto', prezzo: 40, link: 'https://www.ebay.it/itm/1' }
+    { titolo: 'Giacca Carhartt A', prezzo: 40 },
+    { titolo: 'Giacca Carhartt B venduto', prezzo: 40, link: 'https://www.ebay.it/itm/1' }
   ]);
   check('un prezzo di venduto pesa piu\' di uno chiesto', venduto.pesi[1] > venduto.pesi[0], venduto.pesi);
   check('e viene contato', venduto.usato.venduti === 1, venduto.usato.venduti);
@@ -103,25 +116,25 @@ const { check, fine } = L.contatore();
   // nome di chi vende. Contarlo come vendita conclusa gli darebbe il peso
   // della prova migliore che abbiamo.
   const daChi = await valuta([
-    { titolo: 'Felpa Carhartt A', prezzo: 40, snippet: 'venduto da Marco, spedizione inclusa' },
-    { titolo: 'Felpa Carhartt B', prezzo: 40, snippet: 'spedizione inclusa' }
+    { titolo: 'Giacca Carhartt A', prezzo: 40, snippet: 'venduto da Marco, spedizione inclusa' },
+    { titolo: 'Giacca Carhartt B', prezzo: 40, snippet: 'spedizione inclusa' }
   ]);
   check('"venduto da" e\' chi vende, non un esito: nessun bonus',
     daChi.usato.venduti === 0 && daChi.pesi[0] === daChi.pesi[1], { venduti: daChi.usato.venduti, pesi: daChi.pesi });
 
   console.log('\n-- i casi che un giro normale non produce quasi mai --');
-  const solo = await valuta([{ titolo: 'Felpa Carhartt A', prezzo: 40 }]);
+  const solo = await valuta([{ titolo: 'Giacca Carhartt A', prezzo: 40 }]);
   check('un annuncio solo: le statistiche ci sono ma non basta per un numero',
     solo.usato.n === 1 && solo.fiducia.livello === 'bassa' && solo.fiducia.numero === false, solo.fiducia);
   check('e il margine resta un numero', Number.isFinite(solo.margine), solo.margine);
 
-  const identici = await valuta([1, 2, 3, 4, 5, 6].map(i => ({ titolo: 'Felpa Carhartt ' + i, prezzo: 40 })));
+  const identici = await valuta([1, 2, 3, 4, 5, 6].map(i => ({ titolo: 'Giacca Carhartt ' + i, prezzo: 40 })));
   check('sei annunci allo stesso prezzo: nessuna divisione per zero',
     identici.usato.mediana === 40 && identici.margine === 0 && identici.fiducia.livello === 'media',
     { mediana: identici.usato.mediana, margine: identici.margine, fiducia: identici.fiducia.livello });
 
   const meta = await valuta([40, 41, 42, 60, 61, 62].map((prezzo, i) => ({
-    titolo: 'Felpa Carhartt ' + i, prezzo,
+    titolo: 'Giacca Carhartt ' + i, prezzo,
     eta: i < 3 ? { testo: '5 giorni fa', giorni: 5 } : { testo: '10 mesi fa', giorni: 300 }
   })));
   check('sei annunci di cui tre svalutati non valgono sei prove',
@@ -173,8 +186,8 @@ const { check, fine } = L.contatore();
   // Tre Nike che vanno molto sotto, tre camicie che vanno appena sotto: le due
   // famiglie hanno scarti diversi apposta, o non si vedrebbe quale ha vinto.
   const MISTO = [
-    CAPO('Nike', 'Felpa tech', 40, 28, 9), CAPO('Nike', 'Felpa vintage', 50, 35, 11), CAPO('Nike', 'Giacca', 30, 21, 7),
-    CAPO('Zara', 'Camicia', 20, 19, 20), CAPO('Zara', 'Camicia lino', 30, 28, 22), CAPO('Zara', 'Blazer', 40, 38, 25)
+    CAPO('Nike', 'Giacca tech', 40, 28, 9), CAPO('Nike', 'Giacca vintage', 50, 35, 11), CAPO('Nike', 'Giacca', 30, 21, 7),
+    CAPO('Zara', 'Camicia', 20, 19, 20), CAPO('Zara', 'Giacca lino', 30, 28, 22), CAPO('Zara', 'Blazer', 40, 38, 25)
   ];
 
   const fam = await conStorico(MISTO, 'famiglia', { nome: 'Felpa', marca: 'Nike' });
@@ -202,13 +215,13 @@ const { check, fine } = L.contatore();
   check('e anche quella di tutto lo storico, che dice un\'altra cosa',
     /tutto il suo storico \(6 venduti\)/.test(testo), testo);
   check('gli esempi sono capi veri, col suggerito e l\'incassato',
-    /Nike Felpa tech, buono: suggerito 40€ -> venduto 28€ in 9 giorni/.test(testo), testo);
+    /Nike Giacca tech, buono: suggerito 40€ -> venduto 28€ in 9 giorni/.test(testo), testo);
   // Quattro righe al massimo: il prompt ha 8000 caratteri in tutto, e i dati
   // di mercato valgono almeno quanto lo storico.
   check('gli esempi sono al massimo quattro', (testo.match(/-> venduto/g) || []).length === 4,
     (testo.match(/-> venduto/g) || []).length);
   check('e i piu\' vicini al capo vengono per primi',
-    testo.indexOf('Nike Felpa tech') < testo.indexOf('Zara'), testo);
+    testo.indexOf('Nike Giacca tech') < testo.indexOf('Zara'), testo);
   check('il blocco resta corto: sotto i 700 caratteri', testo.length < 700, testo.length);
 
   const vuoto = await conStorico([], 'prompt', { nome: 'Felpa', marca: 'Nike' });
@@ -216,7 +229,7 @@ const { check, fine } = L.contatore();
 
   // Un solo capo venduto non fa una media, ma resta un fatto vero: si mostra
   // come esempio, dicendo che di media non ce n'e' ancora una.
-  const unoSolo = await conStorico([CAPO('Nike', 'Felpa tech', 40, 28, 9)], 'prompt', { nome: 'Felpa', marca: 'Nike' });
+  const unoSolo = await conStorico([CAPO('Nike', 'Giacca tech', 40, 28, 9)], 'prompt', { nome: 'Felpa', marca: 'Nike' });
   check('un solo esito diventa un esempio, non una regola',
     /pochi esiti per una media/.test(unoSolo) && /venduto 28€/.test(unoSolo), unoSolo);
 

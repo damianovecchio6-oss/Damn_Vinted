@@ -2402,14 +2402,22 @@ function sxValuta(prove, identita){
   // qualsiasi: con una marca nota e almeno un risultato che la nomina, conta
   // solo chi la nomina davvero - e non come "stile X" o replica. Senza, un
   // Supreme finisce stimato come un giubbotto da mercatino.
-  const marca=sxVal(identita.marca).toLowerCase().trim();
+  // Le marche care si scrivono in mille modi: "Stone-Island", "StoneIsland",
+  // "Arc’teryx", "Dolce e Gabbana". Il confronto si fa sulle sole lettere e
+  // cifre, senza accenti e senza la congiunzione, cosi' contano tutte.
+  const lettere=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'')
+    .replace(/&|\band\b|\be\b/g,' ').replace(/[^a-z0-9]+/g,'');
+  const marca=lettere(sxVal(identita.marca));
   if(!marca) return;
-  const m=marca.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  const falso=new RegExp(`\\b(replica|fake|falso|falsa|imitazione|tarocc\\w*)\\b|\\b(stile|simil|tipo|ispirat\\w*|inspired|like)\\s+${m}`,'i');
-  const testo=p=>`${p.titolo||''} ${p.snippet||''}`.toLowerCase();
+  const parole=sxVal(identita.marca).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').match(/[a-z0-9]+/g)||[];
+  const m=parole.filter(w=>w!=='e'&&w!=='and').join('[^a-z0-9]*(?:(?:e|and|&)[^a-z0-9]*)?');
+  // "non replica" e "no fake" sono il contrario di una replica.
+  const falso=new RegExp(`(?<!\\b(?:non|no|not)\\s)\\b(replica|fake|falso|falsa|imitazione|tarocc\\w*)\\b|\\b(stile|simil|tipo|ispirat\\w*|inspired|like)\\s+${m}`,'i');
+  const testo=p=>`${p.titolo||''} ${p.snippet||''}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
   for(const p of prove) if(falso.test(testo(p))) p.pertinente=false;
-  if(prove.some(p=>p.pertinente && testo(p).includes(marca))){
-    for(const p of prove) if(!testo(p).includes(marca)) p.pertinente=false;
+  const nomina=p=>lettere(testo(p)).includes(marca);
+  if(prove.some(p=>p.pertinente && nomina(p))){
+    for(const p of prove) if(!nomina(p)) p.pertinente=false;
   }
 }
 
