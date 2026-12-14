@@ -1291,7 +1291,9 @@ async function stimaPrezzo(){
         + (nz?`\n- prezzi di NEGOZIO (nuovo): mediana ${nz.mediana}€ su ${nz.n} risultati`:'')
         + (lastScan.mercato.tenuta?`\n- l'usato vale circa il ${lastScan.mercato.tenuta}% del nuovo`:'')
         + (lastScan.prezzo!==null&&lastScan.prezzo!==undefined?`\n- prezzo concluso dallo scanner: ${lastScan.prezzo}€, fiducia ${lastScan.fiducia?lastScan.fiducia.livello:'non dichiarata'}`:'')
-        + `\nLa mediana dell'usato e' il mercato su cui si vende qui: pesala piu' di qualunque altra cosa, e usa il prezzo di negozio solo come tetto.`;
+        + (lastScan.mercato.ricercato
+          ? `\nLa mediana dell'usato e' il mercato su cui si vende qui. ${sxNotaNuovo(lastScan.mercato)}.`
+          : `\nLa mediana dell'usato e' il mercato su cui si vende qui: pesala piu' di qualunque altra cosa, e usa il prezzo di negozio solo come tetto.`);
     }
 
     // Gli esiti veri di chi vende battono qualunque annuncio: sono vendite
@@ -1736,7 +1738,7 @@ ${u?`- meta' degli annunci dell'usato sta fra ${u.q1}€ e ${u.q3}€
 - ${sxComposizione(u)}
 - ATTENZIONE: quasi tutti questi prezzi sono RICHIESTE di annunci ancora online, non vendite concluse. Gli invenduti restano online e i venduti spariscono, quindi la banda pende verso l'alto`
   :'- nessun annuncio dell\'usato con un prezzo leggibile: quello che c\'e\' sono listini di negozio, cioe\' il prezzo del NUOVO'}
-${n&&u?`- prezzi dei negozi (il NUOVO, che fa da tetto): mediana ${n.mediana}€ su ${n.n} risultati${mercato.tenuta?`, l'usato ne vale circa il ${mercato.tenuta}%`:''}`:''}
+${n&&u?`- prezzi dei negozi (${sxNotaNuovo(mercato)}): mediana ${n.mediana}€ su ${n.n} risultati${mercato.tenuta?`, l'usato ne vale circa il ${mercato.tenuta}%`:''}`:''}
 ${largo?'- NOTA: nessun risultato nomina la marca o il tipo di capo, quindi la mediana qui sopra e\' su tutto quello che ho trovato. Dillo nel riassunto e tieni la fiducia bassa.':''}
 
 REGOLE:
@@ -2297,6 +2299,16 @@ function sxDoveSta(prova){
   return 'incerto';
 }
 
+// Una pagina elenco ("Piumini Moncler" su Vinted, "Carhartt in tutta Italia"
+// su Subito, /b/ su eBay) mostra un prezzo solo, di solito il piu' basso della
+// pagina: non e' il prezzo di nessun capo. Lo dice il link meglio del titolo;
+// il titolo serve per le guide e le pagine che il link non tradisce.
+const SX_ELENCO_LINK=/vinted\.[a-z.]+\/(catalog|brand|member|vetements|search)|ebay\.[a-z.]+\/(b|sch|str|e)\/|subito\.it\/annunci-|[?&](q|search_text|_nkw)=|depop\.com\/(search|category|brand)/i;
+const SX_ELENCO_TITOLO=/\|\s*(scopri|acquista|vendi|sfoglia|esplora|acquisti online)|gi[aà] amat|in tutta italia|vendita in |for sale\b|\b\d+\+\s|resale guide|guida|quanto vale|come riconoscere/i;
+function sxElenco(prova){
+  return SX_ELENCO_LINK.test(prova.link||'') || SX_ELENCO_TITOLO.test(prova.titolo||'');
+}
+
 function sxParole(testo){
   return String(testo||'').toLowerCase().replace(/[^a-zà-ù0-9]+/g,' ').split(' ').filter(w=>w.length>2);
 }
@@ -2386,9 +2398,13 @@ function sxGiorni(prova){
 
 function sxValuta(prove, identita){
   const condCapo=sxScalaCondizione(sxVal(identita.condizione));
+  // La marca resta attaccata alle prove: sxMercato la usa per capire se il
+  // capo e' di quelli che si rivendono sopra il prezzo del negozio.
+  prove.marca=sxVal(identita.marca);
   for(const p of prove){
     const testo=`${p.titolo||''} ${p.snippet||''}`;
     p.mercato=sxDoveSta(p);
+    p.elenco=sxElenco(p);
     p.pertinente=sxPertinente(p, identita);
     p.venduto=p.mercato==='usato' && SX_VENDUTO.test(testo);
     p.condScala=sxScalaCondizione(testo);
@@ -2419,10 +2435,26 @@ function sxValuta(prove, identita){
   if(prove.some(p=>p.pertinente && nomina(p))){
     for(const p of prove) if(!nomina(p)) p.pertinente=false;
   }
+  // Lo stesso, un gradino sotto: "Moncler" non e' "Moncler Maya". Le parole
+  // proprie del modello (non la marca, non il tipo di capo) fanno da filtro
+  // quando almeno tre annunci dell'usato le nominano; con meno, il modello forse
+  // l'ha letto male la lente, e un filtro su un nome sbagliato svuoterebbe
+  // la stima invece di stringerla.
+  const generiche=new Set(sxParole(sxVal(identita.marca)).concat(sxParole(sxVal(identita.tipo)),
+    ['giacca','giubbotto','piumino','felpa','maglia','maglione','camicia','pantaloni','jeans','scarpe','sneakers',
+     'jacket','hoodie','hooded','sweat','sweatshirt','crewneck','zip','shirt','coat','parka','uomo','donna','men','women','mens','womens',
+     'the','con','per','wip','original','originale','vintage','nuovo','usato','nero','black','white','bianco']));
+  const proprie=sxParole(sxVal(identita.modello)).map(lettere)
+    .filter(w=>w.length>=3 && !generiche.has(w) && !marca.includes(w));
+  if(proprie.length){
+    const delModello=p=>{ const t=lettere(testo(p)); return proprie.some(w=>t.includes(w)); };
+    const conferme=prove.filter(p=>p.pertinente && !p.elenco && p.prezzo && p.mercato==='usato' && delModello(p)).length;
+    if(conferme>=3) for(const p of prove) if(!delModello(p)) p.pertinente=false;
+  }
 }
 
 function sxDiTipo(prove, mercato){
-  return prove.filter(p=>p.pertinente && p.mercato===mercato && p.prezzo
+  return prove.filter(p=>p.pertinente && !p.elenco && p.mercato===mercato && p.prezzo
     && typeof p.prezzo.valore==='number' && p.prezzo.valuta==='€');
 }
 
@@ -2510,8 +2542,32 @@ function sxMercato(prove){
     // Quanto vale l'usato rispetto al nuovo: e' il numero che dice se il capo
     // tiene il prezzo o lo perde, e non si puo' leggere da una mediana sola.
     tenuta: (usato && nuovo && nuovo.mediana>0) ? Math.round(usato.mediana/nuovo.mediana*100) : null,
+    ricercato: sxRicercato(prove.marca, usato, nuovo),
     pertinenti, totale: prove.length
   };
+}
+
+// I capi "ricercati": un giubbotto Supreme pagato 500€ in negozio puo' valerne
+// 700 un mese dopo, perche' in negozio e' finito subito. Li' il nuovo non e'
+// un tetto ma un pavimento, e dirlo al modello come tetto taglia il prezzo
+// proprio dove il capo vale di piu'. Due strade per riconoscerli:
+// - i numeri: l'usato sta gia' intorno al nuovo o sopra (bastano i dati);
+// - la marca: per le marche da resell basta che l'usato tenga bene, perche'
+//   il "nuovo" trovato spesso e' un listino vecchio o di un altro modello.
+const SX_MARCHE_HYPE=/supreme|palace|st[uü]ssy|off[\s-]?white|bape|a bathing ape|corteiz|trapstar|kith|chrome hearts|fear of god|essentials|travis scott|cactus jack|yeezy|jordan|sp5der|gallery dept|aim[eé] leon dore|stone island|arc'?teryx|salomon|new balance/i;
+function sxRicercato(marca, usato, nuovo){
+  if(!usato || !nuovo || !(nuovo.mediana>0)) return false;
+  const tenuta=usato.mediana/nuovo.mediana;
+  if(tenuta>=0.9) return true;
+  return SX_MARCHE_HYPE.test(marca||'') && tenuta>=0.6;
+}
+
+// Come raccontare il prezzo del nuovo al modello: tetto per i capi normali,
+// riferimento da superare per quelli ricercati.
+function sxNotaNuovo(mercato){
+  return mercato && mercato.ricercato
+    ? "ATTENZIONE: capo RICERCATO - l'usato si rivende intorno o SOPRA il prezzo del negozio. Il nuovo qui NON e' un tetto: segui gli annunci dell'usato, e non abbassare il prezzo verso il listino"
+    : "il NUOVO, che fa da tetto";
 }
 
 // Com'e' fatta la banda, in una riga: e' la differenza fra "27€ su sei
@@ -2640,7 +2696,7 @@ PREZZI DEGLI ANNUNCI DELL'USATO (gia' separati dai listini dei negozi e ripuliti
 - questi numeri sono gia' PESATI: un annuncio vecchio o di un'altra condizione conta meno di uno recente e nella stessa condizione, e un prezzo di venduto conta piu' di uno chiesto
 - di questi ${u.n}: ${u.venduti} sono prezzi di venduto, ${u.stessaCond} sono nella stessa condizione del capo, ${u.vecchi} sono piu' vecchi di tre mesi
 - ATTENZIONE: quasi tutti questi prezzi sono RICHIESTE di annunci ancora online, non vendite concluse. Gli invenduti restano online e i venduti spariscono, quindi la banda pende verso l'alto: se non ci sono prezzi di venduto, dillo fra i rischi
-${n?`\nPREZZI DEI NEGOZI (il NUOVO, che fa da tetto): mediana ${n.mediana}€ su ${n.n} risultati.${mercato.tenuta?` L'usato vale circa il ${mercato.tenuta}% del nuovo.`:''}`:'\nNessun prezzo del nuovo trovato.'}
+${n?`\nPREZZI DEI NEGOZI (${sxNotaNuovo(mercato)}): mediana ${n.mediana}€ su ${n.n} risultati.${mercato.tenuta?` L'usato vale circa il ${mercato.tenuta}% del nuovo.`:''}`:'\nNessun prezzo del nuovo trovato.'}
 
 RISULTATI SU CUI SI BASA TUTTO (numerati, col mercato di provenienza fra parentesi quadre):
 ${elenco}
@@ -2750,7 +2806,7 @@ function sxDisegna(){
       + `<div class="agm">`
       + sxValore(u.mediana+'€', `Mediana di ${u.n} annunci usati`)
       + sxValore(banda, 'Dove sta metà del mercato')
-      + (n?sxValore(n.mediana+'€', `Nuovo in negozio${s.mercato.tenuta?` · l'usato ne vale il ${s.mercato.tenuta}%`:''}`):'')
+      + (n?sxValore(n.mediana+'€', `Nuovo in negozio${s.mercato.tenuta?` · l'usato ne vale il ${s.mercato.tenuta}%`:''}${s.mercato.ricercato?' · capo ricercato: vale piu\' del negozio':''}`):'')
       + sxValore(fiducia.livello, 'Fiducia')
       + `</div>`
       + `<div class="hSub" style="margin-bottom:6px">Fiducia ${esc(fiducia.livello)}: ${esc(fiducia.perche)}.</div>`
