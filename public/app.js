@@ -1474,7 +1474,7 @@ const BTN_RIC=['btnS'];
 const AG_MAX_GIRI=2, AG_MAX_QUERY=3;
 // Quante prove finiscono nel prompt finale: il limite vero e' MAX_PROMPT
 // (8000 caratteri) lato function.
-const AG_PROVE_PROMPT=10;
+const AG_PROVE_PROMPT=12;
 let lastRicerca=null, agPassi=[], agTesto='';
 
 function datiCapo(){
@@ -1619,6 +1619,7 @@ Il campo tipo vale "web" per i risultati normali, "shopping" per le schede prodo
     // stesso con le query ovvie invece di fermarsi qui.
   }
   if(!queries.length) queries=pianoDiRiserva(capo);
+  queries=conResell(queries, capo.marca, [capo.modello, capo.nome].filter(Boolean).join(' '), AG_MAX_QUERY);
   chiudiPasso(i,'fatto', queries.map(q=>q.q).join(' · '));
   return queries;
 }
@@ -1634,6 +1635,21 @@ function normalizzaQueries(grezze){
     out.push({ q, tipo:(g&&g.tipo)==='shopping'?'shopping':'web' });
     if(out.length>=AG_MAX_QUERY) break;
   }
+  return out;
+}
+
+// Per una marca da resell il prezzo vero sta su StockX, Vestiaire e Grailed,
+// e lasciarli al caso del piano dava ogni volta una mediana diversa: una delle
+// ricerche ci arriva sempre. Se il piano e' gia' pieno prende il posto
+// dell'ultima, non se ne aggiunge una: il budget resta quello.
+// La ricerca e' Shopping: nei risultati normali le pagine di StockX e
+// Vestiaire escono, ma senza prezzo; in Shopping il prezzo c'e'.
+function conResell(queries, marca, resto, quante){
+  if(!SX_MARCHE_HYPE.test(marca||'')) return queries;
+  if(queries.some(q=>q.tipo==='shopping' || /stockx|vestiaire|grailed/i.test(q.q))) return queries;
+  const q={ q:`${marca} ${resto||''}`.replace(/\s+/g,' ').trim(), tipo:'shopping' };
+  const out=queries.slice(0, Math.max(0, quante-1));
+  out.push(q);
   return out;
 }
 
@@ -1663,7 +1679,10 @@ async function eseguiQueries(queries, prove, correlate){
     }
     const trovati=Array.isArray(esito.d.risultati)?esito.d.risultati:[];
     for(const r of trovati){
-      if(r && r.titolo && !prove.some(p=>p.titolo===r.titolo)) prove.push(r);
+      if(r && r.titolo && !prove.some(p=>p.titolo===r.titolo)){
+        prove.push(r);
+        for(const x of sxDaElenco(r)) if(!prove.some(p=>p.titolo===x.titolo)) prove.push(x);
+      }
     }
     for(const c of (Array.isArray(esito.d.correlate)?esito.d.correlate:[])){
       if(c && !correlate.includes(c)) correlate.push(c);
@@ -1711,10 +1730,12 @@ Rispondi SOLO con questo JSON valido, senza backtick né markdown:
 /* --- 4. il rapporto --- */
 // Prima quelle con un prezzo: se la lista va tagliata, meglio perdere un
 // risultato senza numeri.
+// Le prove sono gia' state valutate (agMercato gira a ogni giro di ricerca):
+// prima quelle che contano, le pagine elenco in fondo. Ordinarle solo per
+// "ha un prezzo" lasciava che gli annunci estratti da una pagina elenco
+// spingessero fuori lista proprio i risultati StockX.
 function ordinaProve(prove){
-  return prove.slice()
-    .sort((a,b)=>(b.prezzo?1:0)-(a.prezzo?1:0))
-    .slice(0,AG_PROVE_PROMPT);
+  return sxOrdina(prove).slice(0,AG_PROVE_PROMPT);
 }
 
 async function sintetizza(capo, prove, mercato, largo){
@@ -1757,9 +1778,10 @@ REGOLE:
 - i risultati marcati "nuovo" sono prezzi di negozio, i "fuori tema" non parlano di questo capo: non contarli come prova di quanto si vende
 - se i risultati non parlano dello stesso capo, o sono pochi, dillo invece di inventare un numero preciso
 - il prezzo consigliato è per una vendita reale su Vinted Italia nella condizione indicata
+${p?'':'- NON hai un prezzo: lascia prezzoConsigliato, rangeMin e rangeMax a null e non scrivere cifre in euro nei consigli. Inventarne una qui e\' il modo in cui un capo da 500€ finisce consigliato a 25€'}
 
 Rispondi SOLO con questo JSON valido, senza backtick né markdown:
-{"riassunto":"3-4 frasi su cosa dice il mercato per questo capo","prezzoConsigliato":${p?p.mediana:25},"rangeMin":${u?u.q1:18},"rangeMax":${u?u.q3:35},"domanda":"alta, media o bassa","osservazioni":["osservazione con il numero del risultato che la sostiene"],"consigli":["consiglio pratico per vendere questo capo"]}
+{"riassunto":"3-4 frasi su cosa dice il mercato per questo capo","prezzoConsigliato":${p?p.mediana:null},"rangeMin":${u?u.q1:null},"rangeMax":${u?u.q3:null},"domanda":"alta, media o bassa","osservazioni":["osservazione con il numero del risultato che la sostiene"],"consigli":["consiglio pratico per vendere questo capo"]}
 Non dichiarare tu la fiducia: la calcola la pagina dai dati.`
     });
   }catch(e){
@@ -1952,17 +1974,30 @@ function usaRicercaPerPrezzo(){
 // Arrivando dall'analisi foto la scheda e' gia' compilata: l'agente serve a
 // cercare, non a farsi riscrivere gli stessi dati a mano.
 function prefillRicerca(){
-  const obj=lastAnalysis;
-  if(!obj) return;
   const set=(id,val)=>{
     const el=document.getElementById(id);
     if(el && !el.value && val) el.value=String(val).slice(0,80);
   };
+  const obj=lastAnalysis;
+  if(!obj){
+    const id=lastScan && lastScan.identita;
+    if(!id) return;
+    const noto=c=>{ const x=sxVal(c); return x && !/non identificat|non visibile/i.test(x) ? x : ''; };
+    set('sNome', noto(id.tipo)); set('sMarca', noto(id.marca)); set('sModello', noto(id.modello));
+    set('sTaglia', noto(id.taglia));
+    return;
+  }
   set('sNome', obj.tipo);
   if(obj.brand && !obj.brand.toLowerCase().includes('non identificat')) set('sMarca', obj.brand);
   set('sTaglia', obj.taglie);
   set('sNote', [obj.colore, obj.materiale].filter(Boolean).join(' '));
   applyCondizione('sCond', obj.condizione);
+  // Il modello lo sa solo lo scanner (dalla lente): se ha scansionato lo
+  // stesso capo, non c'e' motivo di riscriverlo a mano.
+  const id=lastScan && lastScan.identita;
+  if(id && sxVal(id.modello) && (!sxVal(id.marca) || !v('sMarca') || sxVal(id.marca).toLowerCase()===v('sMarca').toLowerCase())){
+    set('sModello', sxVal(id.modello));
+  }
 }
 
 function toRicerca(nome){
@@ -2254,6 +2289,8 @@ Il campo tipo vale "web" per i risultati normali (dove stanno gli annunci dell'u
   }
   queries=queries.filter(q=>!sxGiaFatta(q.q));
   if(!queries.length) queries=sxRiserva(identita, correlate).slice(0, quante);
+  if(giro===1) queries=conResell(queries, sxVal(identita.marca), sxVal(identita.modello)||sxVal(identita.tipo), quante)
+    .filter(q=>!sxGiaFatta(q.q));
   sxChiudi(i, queries.length?'fatto':'ko',
     queries.length?queries.map(q=>q.q).join(' · '):'nessuna ricerca nuova da provare');
   return queries;
@@ -2302,6 +2339,7 @@ async function sxEsegui(queries, prove, correlate){
       // listino, non un annuncio, anche quando il dominio non lo dice.
       prove.push(Object.assign({}, r, { daShopping: esito.q.tipo==='shopping' }));
       nuovi++;
+      for(const x of sxDaElenco(r)) if(!prove.some(p=>p.titolo===x.titolo)){ prove.push(x); nuovi++; }
     }
     for(const c of (Array.isArray(esito.d.correlate)?esito.d.correlate:[])){
       if(c && !correlate.includes(c)) correlate.push(c);
@@ -2345,7 +2383,35 @@ function sxDoveSta(prova){
 const SX_ELENCO_LINK=/vinted\.[a-z.]+\/(catalog|brand|member|vetements|search)|ebay\.[a-z.]+\/(b|sch|str|e)\/|subito\.it\/annunci-|[?&](q|search_text|_nkw)=|depop\.com\/(search|category|brand)/i;
 const SX_ELENCO_TITOLO=/\|\s*(scopri|acquista|vendi|sfoglia|esplora|acquisti online)|gi[aà] amat|in tutta italia|vendita in |for sale\b|\b\d+\+\s|resale guide|guida|quanto vale|come riconoscere/i;
 function sxElenco(prova){
+  if(prova.estratto) return false;
   return SX_ELENCO_LINK.test(prova.link||'') || SX_ELENCO_TITOLO.test(prova.titolo||'');
+}
+
+// Una pagina elenco non ha UN prezzo, ma nel testo che Google ne mostra ci
+// sono spesso gli annunci veri: "Supreme · M · Ottime · 65,00 € · 68,95 € incl."
+// Ognuno diventa una prova sua, col pezzo di testo che lo descrive (da li'
+// si leggono taglia e condizione). Il secondo prezzo, quello "incl." della
+// protezione acquisti, non e' un altro annuncio: si salta.
+const SX_PREZZO_IN_TESTO=/(?:(?:€|EUR)\s?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?))|(?:(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s?(?:€|EUR))/g;
+function sxDaElenco(r){
+  if(!r || !SX_ELENCO_LINK.test(r.link||'') || !r.snippet) return [];
+  const t=String(r.snippet), out=[];
+  let fine=0, m;
+  SX_PREZZO_IN_TESTO.lastIndex=0;
+  while((m=SX_PREZZO_IN_TESTO.exec(t)) && out.length<6){
+    const dopo=t.slice(m.index+m[0].length, m.index+m[0].length+8);
+    let contesto=t.slice(fine, m.index).replace(/^[\s.;·,|]+|[\s.;·,|]+$/g,'');
+    // Tagliato a 90 caratteri, ma su una parola intera.
+    if(contesto.length>90) contesto=contesto.slice(-90).replace(/^\S*\s+/,'');
+    fine=m.index+m[0].length;
+    if(/^\s*(incl|compres|di spedizione|spedizione)/i.test(dopo)) continue;
+    const grezzo=(m[1]||m[2]).replace(/\.(?=\d{3}\b)/g,'').replace(',','.');
+    const valore=Math.round(parseFloat(grezzo)*100)/100;
+    if(!(valore>0) || !contesto) continue;
+    out.push({ titolo:`${r.titolo} · ${contesto}`.slice(0,160), fonte:r.fonte, link:r.link,
+      prezzo:{ valore, valuta:'€' }, snippet:contesto, estratto:true });
+  }
+  return out;
 }
 
 function sxParole(testo){
@@ -2479,10 +2545,11 @@ function sxValuta(prove, identita){
   // quando almeno tre annunci dell'usato le nominano; con meno, il modello forse
   // l'ha letto male la lente, e un filtro su un nome sbagliato svuoterebbe
   // la stima invece di stringerla.
-  const generiche=new Set(sxParole(sxVal(identita.marca)).concat(sxParole(sxVal(identita.tipo)),
-    ['giacca','giubbotto','piumino','felpa','maglia','maglione','camicia','pantaloni','jeans','scarpe','sneakers',
+  const comuni=['giacca','giubbotto','piumino','felpa','maglia','maglione','camicia','pantaloni','jeans','scarpe','sneakers',
      'jacket','hoodie','hooded','sweat','sweatshirt','crewneck','zip','shirt','coat','parka','uomo','donna','men','women','mens','womens',
-     'the','con','per','wip','original','originale','vintage','nuovo','usato','nero','black','white','bianco']));
+     'the','con','per','wip','original','originale','vintage','nuovo','usato','nero','black','white','bianco',
+     'giacche','giubbotti','cappotto','cappotti','sintetico','vera'];
+  const generiche=new Set(sxParole(sxVal(identita.marca)).concat(sxParole(sxVal(identita.tipo)), comuni));
   const proprie=sxParole(sxVal(identita.modello)).map(lettere)
     .filter(w=>w.length>=3 && !generiche.has(w) && !marca.includes(w));
   if(proprie.length){
@@ -2503,6 +2570,20 @@ function sxValuta(prove, identita){
   // Le marche da resell valgono per la marca: se nessun risultato la nomina,
   // i giubbotti qualsiasi trovati col tipo darebbero un prezzo da mercatino
   // con l'aria di un dato. Meglio nessun numero, e dirlo.
+  // Un annuncio preso da una pagina elenco eredita il tipo dalla pagina:
+  // "Giacche trapuntate Supreme" e' la famiglia giusta per un giubbotto in
+  // pelliccia, ma non lo stesso capo. Conta solo se il titolo della pagina
+  // condivide una parola specifica del tuo tipo (non "giacca", non "con").
+  // E pesa meno: il pezzo di testo da cui viene e' corto e a volte tagliato.
+  const radice=w=>w.slice(0, Math.max(4, w.length-2));
+  const nonSpecifiche=new Set(sxParole(sxVal(identita.marca)).concat(comuni));
+  const specifiche=sxParole(sxVal(identita.tipo)).map(lettere).filter(w=>w.length>=4 && !nonSpecifiche.has(w)).map(radice);
+  for(const p of prove){
+    if(!p.estratto) continue;
+    p.peso*=0.6;
+    const pagina=lettere(String(p.titolo||'').split(' · ')[0]);
+    if(specifiche.length && !specifiche.some(w=>pagina.includes(w))) p.pertinente=false;
+  }
   // Le collaborazioni sono un altro capo: un Supreme x The North Face costa il
   // triplo di un Supreme. Se il titolo nomina una seconda marca che il tuo capo
   // non ha (ne' nella marca, ne' nel modello o nel tipo), resta fuori.
@@ -2760,7 +2841,7 @@ function sxMargine(u){
 // Prima gli annunci dell'usato con un prezzo: se la lista va tagliata, si
 // perde un listino di negozio, non la prova su cui si decide.
 function sxOrdina(prove){
-  const peso=p=>(p.pertinente?4:0)+(p.mercato==='usato'?2:0)+(p.prezzo?1:0);
+  const peso=p=>(p.pertinente?4:0)+(p.mercato==='usato'?2:0)+(p.prezzo?1:0)-(p.elenco?3:0);
   return prove.slice().sort((a,b)=>peso(b)-peso(a)).slice(0,SX_PROVE_PROMPT);
 }
 
