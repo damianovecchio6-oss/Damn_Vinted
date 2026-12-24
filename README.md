@@ -48,7 +48,7 @@ npm install     # solo playwright-core, i browser non vengono scaricati
 npm test
 ```
 
-938 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
+954 controlli, nessun framework: ogni file in `tests/` e' uno script che stampa
 quanti controlli sono passati ed esce con codice diverso da zero se qualcosa non
 torna. Le suite delle function girano offline, con `https` sostituito da uno
 stub, quindi non serve nessuna chiave per eseguirli. Quelle dell'interfaccia
@@ -206,6 +206,17 @@ La nota e' di due mani, e il sito non ti cancella niente:
 Le voci rimaste indietro partono da sole quando riapri lo storico; **📓 Archivia
 tutto in Obsidian** porta in pari tutto e, su un vault vuoto, crea Base e
 template. Senza `VAULT_*` i tasti non compaiono.
+
+E si torna indietro: aprendo lo storico, il sito rilegge le note di `Capi/`
+cambiate dall'ultima volta (tiene lo sha di ognuna sul telefono). Un capo che
+in Obsidian ha `stato: venduto` e `prezzo_vendita` diventa una vendita anche
+nell'app - storico, calibrazione, mercato condiviso - e con `prezzo_acquisto`
+lo storico mostra il guadagno. `regalato` resta regalato.
+
+Le foto: oltre alla miniatura del telefono, le foto dell'analisi (fino a 4, a
+720px) finiscono in `Foto/<id>-1.jpg`… e nella nota, e la prima fa da
+copertina nella Galleria. Restano solo in memoria fino all'invio: nello storico
+del telefono c'e' posto solo per i nomi.
 
 Da fare una volta: repo GitHub privato per il vault, clonato nella cartella del
 vault con il plugin **Git** (di Vinzent) in Obsidian; un token *fine-grained*

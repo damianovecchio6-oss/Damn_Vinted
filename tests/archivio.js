@@ -25,12 +25,20 @@ https.request = function (opts, cb) {
       let corpo = '';
       if (opts.method === 'GET') {
         const f = repo[percorso];
-        res.statusCode = f ? 200 : 404;
-        corpo = f ? JSON.stringify({ sha: f.sha, content: Buffer.from(f.testo).toString('base64') }) : '{"message":"Not Found"}';
+        const dentro = Object.keys(repo).filter(k => k.startsWith(percorso + '/') && !k.slice(percorso.length + 1).includes('/'));
+        if (!f && dentro.length) {
+          // Una cartella, come la elenca GitHub.
+          res.statusCode = 200;
+          corpo = JSON.stringify(dentro.map(k => ({ type: 'file', name: k.split('/').pop(), path: k, sha: repo[k].sha })));
+        } else {
+          res.statusCode = f ? 200 : 404;
+          corpo = f ? JSON.stringify({ sha: f.sha, content: Buffer.from(f.testo).toString('base64') }) : '{"message":"Not Found"}';
+        }
       } else {
         const p = JSON.parse(req._p);
         const f = repo[percorso];
-        if (f && p.sha !== f.sha) { res.statusCode = 409; corpo = '{"message":"sha"}'; }
+        if (f && !p.sha) { res.statusCode = 422; corpo = '{"message":"sha wasn\'t supplied"}'; }
+        else if (f && p.sha !== f.sha) { res.statusCode = 409; corpo = '{"message":"sha"}'; }
         else {
           repo[percorso] = { sha: 'sha' + Math.random(), testo: Buffer.from(p.content, 'base64').toString('utf8'), ramo: p.branch };
           res.statusCode = f ? 200 : 201; corpo = '{}';
@@ -142,6 +150,40 @@ const VOCE = {
   ({ r, b } = await manda({ azione: 'salva', voce: ignota }));
   const ign = Object.keys(repo).find(k => k.includes('(ignot)'));
   check('taglia e colore ignoti diventano campi vuoti', ign && /\ntaglia:\n/.test(repo[ign].testo) && /\ncolore:\n/.test(repo[ign].testo), ign && repo[ign].testo);
+
+  console.log('\n-- dal vault al sito --');
+  const vend = Object.keys(repo).find(k => k.startsWith('Capi/') && repo[k].testo.includes('alba_id: "item_1765540000000_abcde"'));
+  repo[vend].testo = repo[vend].testo.replace(/\nstato: [^\n]*/, '\nstato: venduto').replace(/\nprezzo_vendita:[^\n]*/, '\nprezzo_vendita: 41')
+    .replace(/\nprezzo_acquisto:[^\n]*/, '\nprezzo_acquisto: 12').replace(/\ndata_vendita:[^\n]*/, '\ndata_vendita: 2026-12-22')
+    .replace(/\nlink_vinted:[^\n]*/, '\nlink_vinted: https://www.vinted.it/items/123');
+  repo[vend].sha = 'sha-mano';
+  repo['Capi/Senza nome.md'] = { sha: 'sha-mia', testo: '---\ntags:\n  - capo\nstato: armadio\n---\n' };
+  ({ r, b } = await manda({ azione: 'rileggi', viste: {} }));
+  const mia = (b.note || []).find(n => n.path === vend);
+  check('rilegge le note di Capi', r.statusCode === 200 && b.note.length >= 2 && b.resto === 0, b);
+  check('e porta al sito venduto, prezzi, data e link', mia && mia.alba_id === 'item_1765540000000_abcde' && mia.stato === 'venduto'
+    && mia.prezzo_vendita === 41 && mia.prezzo_acquisto === 12 && mia.data_vendita === '2026-12-22' && mia.link_vinted === 'https://www.vinted.it/items/123', mia);
+  check('una nota tua senza alba_id torna senza id', (b.note || []).some(n => n.path === 'Capi/Senza nome.md' && n.alba_id === null), b.note);
+  const viste = {}; for (const n of b.note) viste[n.path] = n.sha;
+  chiamate = [];
+  ({ r, b } = await manda({ azione: 'rileggi', viste }));
+  check('la seconda volta non riapre le note gia\' viste', b.note.length === 0 && chiamate.length === 1, chiamate);
+  delete repo['Capi/Senza nome.md'];
+
+  console.log('\n-- le foto vere --');
+  const g1 = 'data:image/jpeg;base64,' + Buffer.from('foto uno').toString('base64');
+  const g2 = 'data:image/jpeg;base64,' + Buffer.from('foto due').toString('base64');
+  const conFoto = { id: 'item_9_fotoo', nome: 'felpa', marca: 'Nike', updatedAt: 2, fotoGrandi: [g1, g2, 'data:text/html;base64,eA=='] };
+  ({ r, b } = await manda({ azione: 'salva', voce: conFoto }));
+  const nf = Object.keys(repo).find(k => k.includes('(fotoo)'));
+  check('le foto vanno in Foto/ coi nomi del capo', r.statusCode === 200 && JSON.stringify(b.galleria) === '["item_9_fotoo-1.jpg","item_9_fotoo-2.jpg"]'
+    && repo['Foto/item_9_fotoo-1.jpg'] && repo['Foto/item_9_fotoo-2.jpg'], b);
+  check('la nota le mostra e la prima fa da copertina', nf && repo[nf].testo.includes('![[item_9_fotoo-1.jpg|240]] ![[item_9_fotoo-2.jpg|240]]')
+    && repo[nf].testo.includes('foto: "[[item_9_fotoo-1.jpg]]"'), nf && repo[nf].testo);
+  ({ r, b } = await manda({ azione: 'salva', voce: Object.assign({}, conFoto, { fotoGrandi: [g1] }) }));
+  check('rimandate: gia\' li\' (422) non e\' un errore', r.statusCode === 200, b);
+  ({ r, b } = await manda({ azione: 'salva', voce: { id: 'item_9_fotoo', nome: 'felpa', marca: 'Nike', updatedAt: 3, nota: nf, fotoGalleria: ['item_9_fotoo-1.jpg', '../x.jpg'] } }));
+  check('dopo, bastano i nomi, e quelli strani no', r.statusCode === 200 && repo[nf].testo.includes('![[item_9_fotoo-1.jpg|240]]') && !repo[nf].testo.includes('x.jpg'), repo[nf].testo);
 
   console.log('\n-- vault nuovo: Base e template --');
   ({ r, b } = await manda({ azione: 'prepara' }));
