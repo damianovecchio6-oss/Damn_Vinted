@@ -68,7 +68,22 @@ const { check, fine } = L.contatore();
   const conMarca = await pert(['Giubbotto Supreme pelliccia', 'Giubbotto pelliccia sintetica donna', 'Giubbotto stile Supreme', 'Supreme jacket replica']);
   check('con la marca trovata, un giubbotto qualsiasi non conta', JSON.stringify(conMarca) === '[true,false,false,false]', conMarca);
   const senzaMarca = await pert(['Giubbotto pelliccia sintetica donna', 'Piumino nero']);
-  check('se nessuno nomina la marca, resta il tipo', JSON.stringify(senzaMarca) === '[true,false]', senzaMarca);
+  check('una marca da resell che nessuno nomina: nessuna prova, invece di un giubbotto qualsiasi', JSON.stringify(senzaMarca) === '[false,false]', senzaMarca);
+  const famiglia = await pert(['Giubbotto Supreme pelliccia', 'Supreme box logo t-shirt', 'Supreme cappellino', 'Supreme FW22 nero']);
+  check('la marca giusta su un capo diverso non conta, un titolo senza tipo resta', JSON.stringify(famiglia) === '[true,false,false,true]', famiglia);
+  const normale = await page.evaluate(() => {
+    const p = ['Giacca jeans donna', 'Pantaloni neri'].map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 20, valuta: '€' } }));
+    sxValuta(p, { marca: { v: 'Zara', f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return { pert: p.map(x => x.pertinente), senza: p.senzaMarca };
+  });
+  check('una marca normale che nessuno nomina: resta il tipo', JSON.stringify(normale.pert) === '[true,false]' && !normale.senza, normale);
+  const ag = await page.evaluate(() => {
+    const p = ['Giubbotto pelliccia donna', 'Giubbotto nero uomo'].map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 22, valuta: '€' } }));
+    const r = agMercato({ nome: 'giubbotto', marca: 'Supreme', modello: 'Faux Fur', condizione: 'Ottimo' }, p);
+    return { senza: r.senzaMarca, largo: r.largo, usato: !!r.mercato.usato, descr: descriviCapo({ nome: 'giubbotto', marca: 'Supreme', modello: 'Faux Fur' }) };
+  });
+  check('la Ricerca su un Supreme senza annunci Supreme non da\' un prezzo largo', ag.senza === true && ag.largo === false && ag.usato === false, ag);
+  check('e il modello arriva al prompt', ag.descr.includes('Modello: Faux Fur'), ag.descr);
   const pertDi = (marca, prove) => page.evaluate(([mc, pr]) => {
     const p = pr.map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 300, valuta: '€' } }));
     sxValuta(p, { marca: { v: mc, f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
@@ -80,7 +95,7 @@ const { check, fine } = L.contatore();
   check('apostrofi diversi sono la stessa marca', JSON.stringify(arc) === '[true,true,false]', arc);
   const dg = await pertDi('Dolce & Gabbana', ['Giacca Dolce e Gabbana', 'Giacca Dolce&Gabbana', 'Giacca bianca']);
   check('"&" ed "e" sono la stessa marca', JSON.stringify(dg) === '[true,true,false]', dg);
-  const lv = await pertDi('Louis Vuitton', ['Borsa Louis Vuitton non replica, originale', 'Borsa Louis Vuitton replica']);
+  const lv = await pertDi('Louis Vuitton', ['Giacca Louis Vuitton non replica, originale', 'Giacca Louis Vuitton replica']);
   check('"non replica" non e\' una replica', JSON.stringify(lv) === '[true,false]', lv);
 
   console.log('\n-- pagine elenco, modello, capi ricercati --');
