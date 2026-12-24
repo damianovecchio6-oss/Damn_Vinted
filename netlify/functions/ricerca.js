@@ -145,7 +145,7 @@ function normalizza(data, query, tipo) {
 
     // Da eBay la condizione arriva in un campo suo: nello snippet, dove la
     // pagina la cerca come in tutti gli altri risultati.
-    const snippet = String(r.snippet || r.description || (tipo === 'ebay' ? [r.condition, r.subtitle, r.shipping].filter(Boolean).join(' · ') : ''))
+    const snippet = String(r.snippet || r.description || (tipo === 'ebay' ? [r.condition, r.subtitle, r.shipping].filter(x => typeof x === 'string' && x.trim()).join(' · ') : ''))
       .replace(/\s+/g, ' ').trim().slice(0, 200);
     risultati.push({
       titolo: titolo.slice(0, 200),

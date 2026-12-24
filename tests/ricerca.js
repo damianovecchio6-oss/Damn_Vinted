@@ -108,13 +108,13 @@ const nuovaQuery = (testo) => `${testo} ${++contatore}`;
   console.log('\n-- eBay diretto --');
   reset();
   risposta = { status: 200, body: JSON.stringify({ organic_results: [
-    { title: 'Giubbotto Supreme pelliccia sintetica M', link: 'https://www.ebay.it/itm/1', condition: 'Di seconda mano', price: { raw: 'EUR 450,00', extracted: 450 }, shipping: '+EUR 10,00 di spedizione' },
+    { title: 'Giubbotto Supreme pelliccia sintetica M', link: 'https://www.ebay.it/itm/1', condition: 'Di seconda mano', price: { raw: 'EUR 450,00', extracted: 450 }, shipping: { raw: '+EUR 10,00', extracted: 10 } },
     { title: 'Supreme giacca varianti', link: 'https://www.ebay.it/itm/2', condition: 'Nuovo', price: { from: { raw: 'EUR 300,00', extracted: 300 }, to: { raw: 'EUR 400,00', extracted: 400 } } },
     { title: 'Supreme in dollari', link: 'https://www.ebay.it/itm/3', price: { raw: '$500.00', extracted: 500 } }
   ] }) };
   const eb = JSON.parse((await post('3.1.1.20', { query: nuovaQuery('supreme giubbotto'), tipo: 'ebay' })).body);
   check('tipo ebay -> motore eBay Italia, con la query in _nkw', /engine=ebay&_nkw=supreme%20giubbotto/.test(ricerche[0]) && ricerche[0].includes('ebay_domain=ebay.it') && !ricerche[0].includes('google'), ricerche[0]);
-  check('prezzo, fonte e condizione da eBay', eb.risultati[0].prezzo.valore === 450 && eb.risultati[0].prezzo.valuta === '€' && eb.risultati[0].fonte === 'eBay' && /seconda mano/.test(eb.risultati[0].snippet), eb.risultati[0]);
+  check('prezzo, fonte e condizione da eBay', eb.risultati[0].prezzo.valore === 450 && eb.risultati[0].prezzo.valuta === '€' && eb.risultati[0].fonte === 'eBay' && /seconda mano/.test(eb.risultati[0].snippet) && !/object/.test(eb.risultati[0].snippet), eb.risultati[0]);
   check('una forbice di prezzi vale il "da"', eb.risultati[1].prezzo.valore === 300, eb.risultati[1]);
   check('i dollari restano dollari', eb.risultati[2].prezzo.valuta === '$', eb.risultati[2]);
   risposta = null;
