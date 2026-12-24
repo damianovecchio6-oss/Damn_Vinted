@@ -363,8 +363,8 @@ const NEGOZIO = (titolo, prezzo) => ({
   const conVenduto = await page.textContent('#rSxBody');
   check('un prezzo di venduto viene contato, e detto', /è un prezzo di venduto/.test(conVenduto), (conVenduto.match(/Di \d+ annunci[^.]*\./) || [])[0]);
   check('il verdetto lo vede marcato', /\[venduto\]/.test(primo('verdetto').prompt), (primo('verdetto').prompt.match(/\d+\. \[[^\]]+\]\s*\[venduto\][^\n]*/) || [])[0]);
-  check('e fra le ricerche di riserva ce n\'e una che punta al venduto',
-    await page.evaluate(() => sxRiserva({ marca: { v: 'Carhartt', f: 'foto' }, tipo: { v: 'felpa', f: 'foto' } }, []).some(p => /venduto/.test(p.q))));
+  check('e fra le ricerche di riserva ce n\'e una diretta su eBay (i venduti eBay non sono piu\' leggibili)',
+    await page.evaluate(() => sxRiserva({ marca: { v: 'Carhartt', f: 'foto' }, tipo: { v: 'felpa', f: 'foto' } }, []).some(p => p.tipo === 'ebay')));
 
   console.log('\n-- gli esiti veri arrivano fino alla stima --');
   reset();

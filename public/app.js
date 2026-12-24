@@ -1604,14 +1604,14 @@ ${descriviCapo(capo)}
 
 Scrivi al massimo ${AG_MAX_QUERY} ricerche da dare a Google, in italiano, fatte per far uscire ANNUNCI VERI con un prezzo, non articoli di blog.
 - almeno una deve puntare agli annunci dell'usato (per esempio con "vinted" o "subito" nel testo)
-- se puoi, cerca prezzi di VENDUTO e non solo richieste: gli annunci ancora online sono quelli che NON si sono venduti a quel prezzo. Su eBay gli oggetti venduti sono indicizzati ("venduto", "prezzi di vendita"), su Vinted no
+- una ricerca di tipo "ebay" da' gli annunci eBay uno per uno, col prezzo e la condizione: e' meglio di "... ebay" su Google, che da' solo pagine di categoria
 - una può puntare al prezzo del nuovo, che serve come punto di partenza
 - solo parole chiave, come le scriverebbe una persona: niente domande, niente frasi
 - se marca o modello non sono noti, usa categoria, materiale e colore
 
 Rispondi SOLO con questo JSON valido, senza backtick né markdown:
 {"queries":[{"q":"testo della ricerca","tipo":"web","perche":"cosa ti aspetti di trovare"}]}
-Il campo tipo vale "web" per i risultati normali, "shopping" per le schede prodotto con il prezzo di listino.`
+Il campo tipo vale "web" per i risultati normali, "shopping" per le schede prodotto con il prezzo di listino, "ebay" per cercare direttamente gli annunci su eBay Italia (scrivi solo marca, modello e capo, senza "ebay").`
     });
     queries=normalizzaQueries(r.ok && r.data ? r.data.queries : null);
   }catch(e){
@@ -1619,7 +1619,7 @@ Il campo tipo vale "web" per i risultati normali, "shopping" per le schede prodo
     // stesso con le query ovvie invece di fermarsi qui.
   }
   if(!queries.length) queries=pianoDiRiserva(capo);
-  queries=conResell(queries, capo.marca, [capo.modello, capo.nome].filter(Boolean).join(' '), AG_MAX_QUERY);
+  queries=conResell(conEbay(queries), capo.marca, [capo.modello, capo.nome].filter(Boolean).join(' '), AG_MAX_QUERY);
   chiudiPasso(i,'fatto', queries.map(q=>q.q).join(' · '));
   return queries;
 }
@@ -1632,7 +1632,7 @@ function normalizzaQueries(grezze){
     const q=String((g&&g.q)||g||'').replace(/\s+/g,' ').trim().slice(0,160);
     if(!q || viste.has(q.toLowerCase())) continue;
     viste.add(q.toLowerCase());
-    out.push({ q, tipo:(g&&g.tipo)==='shopping'?'shopping':'web' });
+    out.push({ q, tipo:['shopping','ebay'].includes(g&&g.tipo)?g.tipo:'web' });
     if(out.length>=AG_MAX_QUERY) break;
   }
   return out;
@@ -1644,6 +1644,19 @@ function normalizzaQueries(grezze){
 // dell'ultima, non se ne aggiunge una: il budget resta quello.
 // La ricerca e' Shopping: nei risultati normali le pagine di StockX e
 // Vestiaire escono, ma senza prezzo; in Shopping il prezzo c'e'.
+// "... ebay" su Google da' le pagine di categoria di eBay, col prezzo piu'
+// basso della pagina e di nessun capo. La stessa ricerca fatta su eBay da'
+// gli annunci uno per uno. Le parole per Google ("venduto", "prezzo") li'
+// non servono: eBay le cercherebbe nei titoli.
+function conEbay(queries){
+  return queries.map(q=>{
+    if(q.tipo!=='web' || !/\bebay\b/i.test(q.q)) return q;
+    const pulita=q.q.replace(/\b(ebay(\.it)?|italia|vendut[oaie]|prezz[oi]( di vendita)?|usat[oaie]|su|sold|site:\S+)\b/gi,' ')
+      .replace(/\s+/g,' ').trim();
+    return pulita ? { q:pulita, tipo:'ebay' } : q;
+  });
+}
+
 function conResell(queries, marca, resto, quante){
   if(!SX_MARCHE_HYPE.test(marca||'')) return queries;
   if(queries.some(q=>q.tipo==='shopping' || /stockx|vestiaire|grailed/i.test(q.q))) return queries;
@@ -2281,9 +2294,9 @@ Scrivi ${quante===1?'UNA sola ricerca':`al massimo ${quante} ricerche`} da dare 
 
 Rispondi SOLO con questo JSON valido, senza backtick né markdown:
 {"queries":[{"q":"testo della ricerca","tipo":"web","perche":"cosa ti aspetti di trovare"}]}
-Il campo tipo vale "web" per i risultati normali (dove stanno gli annunci dell'usato), "shopping" per le schede prodotto col prezzo di listino.`
+Il campo tipo vale "web" per i risultati normali (dove stanno gli annunci dell'usato), "shopping" per le schede prodotto col prezzo di listino, "ebay" per cercare direttamente gli annunci su eBay Italia (scrivi solo marca, modello e capo, senza "ebay").`
     });
-    queries=normalizzaQueries(r.ok && r.data ? r.data.queries : null).slice(0, quante);
+    queries=conEbay(normalizzaQueries(r.ok && r.data ? r.data.queries : null)).slice(0, quante);
   }catch(e){
     // Il piano e' un lusso: se il modello non risponde si cerca lo stesso.
   }
@@ -2308,7 +2321,7 @@ function sxRiserva(identita, correlate){
     { q:`${base} usato vinted prezzo`, tipo:'web' },
     // Il venduto e' la prova migliore che esista, e su eBay e' l'unica che si
     // riesce a raccogliere: vale una delle poche ricerche di riserva.
-    { q:`${base} venduto ebay prezzo`, tipo:'web' },
+    { q:base, tipo:'ebay' },
     { q:`${base} subito usato`, tipo:'web' },
     { q:`${base} prezzo`, tipo:'shopping' }
   ].concat(correlate.map(c=>({ q:c, tipo:'web' })));
@@ -2358,7 +2371,11 @@ async function sxEsegui(queries, prove, correlate){
 // I mercati del resell (StockX, GOAT, Grailed...) sono usato a tutti gli
 // effetti: per un capo ricercato sono anzi il riferimento, e lasciarli fra gli
 // "incerti" toglieva dai conti proprio i prezzi che contano.
-const SX_USATO=/vinted|subito\.it|subito|depop|wallapop|ebay|kijiji|mercatino|vestiaire|micolet|humana|rebelle|videdressing|vinokilo|swap|stockx|goat\.com|\bgoat\b|grailed|klekt|restocks|laced\.com|hypeboost|wethenew|sneakit|second[\s-]?hand|secondhand|seconda mano|usato/i;
+const SX_USATO=/vinted|subito\.it|subito|depop|wallapop|ebay|kijiji|mercatino|vestiaire|micolet|humana|rebelle|videdressing|vinokilo|swap|stockx|goat\.com|\bgoat\b|grailed|klekt|restocks|laced\.com|hypeboost|wethenew|sneakit|hype\s?clothinga|kick\s?game|crep\s?dog|flight\s?club|stadium\s?goods|culture\s?kings|the\s?real\s?real|fashionphile|rebag|designer[\s-]?vault|second[\s-]?hand|secondhand|seconda mano|usato/i;
+// Dove il resell e' quasi sempre di capi mai indossati: se il risultato non
+// dice la condizione, e' "nuovo con etichetta", e contro un capo usato pesa
+// meno di un annuncio nella stessa condizione - come ogni altra distanza.
+const SX_DEADSTOCK=/stockx|goat\.com|\bgoat\b|klekt|restocks|laced\.com|hypeboost|wethenew|sneakit|hype\s?clothinga|kick\s?game|crep\s?dog|flight\s?club|stadium\s?goods|culture\s?kings/i;
 const SX_NEGOZIO=/zalando|amazon|asos|farfetch|yoox|zara|h&m|hm\.com|uniqlo|nike\.com|adidas|footlocker|about-?you|luisaviaroma|mytheresa|ssense|shein|decathlon|cisalfa|snipes|foot\s?district/i;
 // Quando il dominio non basta, lo dice il testo. "Nuovo con cartellino" su
 // Vinted resta usato: e' il posto a decidere, non l'aggettivo.
@@ -2513,6 +2530,7 @@ function sxValuta(prove, identita){
     p.pertinente=sxPertinente(p, identita);
     p.venduto=p.mercato==='usato' && SX_VENDUTO.test(testo);
     p.condScala=sxScalaCondizione(testo);
+    if(p.condScala===null && SX_DEADSTOCK.test(`${p.fonte||''} ${p.link||''}`)) p.condScala=4;
     p.stessaCond=p.condScala!==null && p.condScala===condCapo;
     // Solo l'usato si pesa: un listino di negozio non ha ne' condizione ne'
     // esito, e pesarlo per poi rimettere il peso a 1 piu' avanti vuol dire

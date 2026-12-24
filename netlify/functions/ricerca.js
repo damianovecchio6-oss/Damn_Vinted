@@ -57,7 +57,12 @@ exports.handler = async (event) => {
     // "shopping" cerca tra le schede prodotto (prezzi puliti, quasi sempre del
     // nuovo), "web" tra i risultati normali, dove finiscono gli annunci
     // dell'usato: e' li' che sta il prezzo che interessa a chi vende.
-    const tipo = body.tipo === 'shopping' ? 'shopping' : 'web';
+    // "ebay" cerca direttamente su eBay Italia: annunci singoli col prezzo e
+    // la condizione in chiaro, invece delle pagine di categoria che Google
+    // restituisce per "... ebay" e che non hanno il prezzo di nessun capo.
+    // (I venduti no: da ottobre 2026 eBay li mostra solo a chi ha l'accesso,
+    // e SerpApi non li da' piu'.)
+    const tipo = body.tipo === 'shopping' ? 'shopping' : body.tipo === 'ebay' ? 'ebay' : 'web';
 
     const chiave = `ricerca:${tipo}:${query.toLowerCase()}`;
     const inCache = S.cacheGet(chiave, CACHE_TTL_MS);
@@ -79,7 +84,12 @@ exports.handler = async (event) => {
 };
 
 async function cerca(query, tipo, deadline) {
-  const parametri = [
+  const parametri = tipo === 'ebay' ? [
+    'engine=ebay',
+    `_nkw=${encodeURIComponent(query)}`,
+    'ebay_domain=ebay.it',
+    `api_key=${encodeURIComponent(SERPAPI_KEY)}`
+  ].join('&') : [
     `engine=${tipo === 'shopping' ? 'google_shopping' : 'google'}`,
     `q=${encodeURIComponent(query)}`,
     // Mercato italiano: serve a stimare una vendita su Vinted Italia, quindi
@@ -133,7 +143,10 @@ function normalizza(data, query, tipo) {
     if (visti.has(chiave)) continue;
     visti.add(chiave);
 
-    const snippet = String(r.snippet || r.description || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    // Da eBay la condizione arriva in un campo suo: nello snippet, dove la
+    // pagina la cerca come in tutti gli altri risultati.
+    const snippet = String(r.snippet || r.description || (tipo === 'ebay' ? [r.condition, r.subtitle, r.shipping].filter(Boolean).join(' · ') : ''))
+      .replace(/\s+/g, ' ').trim().slice(0, 200);
     risultati.push({
       titolo: titolo.slice(0, 200),
       fonte: fonteDi(r),
@@ -142,6 +155,7 @@ function normalizza(data, query, tipo) {
       prezzo: prezzoDi(r) || prezzoDaTesto(`${snippet} ${titolo}`),
       eta: etaDi(r)
     });
+    if (tipo === 'ebay') risultati[risultati.length - 1].fonte = 'eBay';
     if (risultati.length >= MAX_RISULTATI) break;
   }
 
@@ -219,6 +233,11 @@ function fonteDi(r) {
 // risultati organici a volte un oggetto price come quelli di Lens, spesso
 // niente.
 function prezzoDi(r) {
+  // eBay: { raw, extracted }, o una forbice { from, to } per le varianti, di
+  // cui vale il "da": e' il prezzo a cui il capo si compra davvero.
+  const ebay = r.price && (typeof r.price.extracted === 'number' ? r.price
+    : (r.price.from && typeof r.price.from.extracted === 'number' ? r.price.from : null));
+  if (ebay) return valido(ebay.extracted, valutaDaTesto(String(ebay.raw || '')));
   const grezzo = typeof r.extracted_price === 'number' ? r.extracted_price
     : (r.price && typeof r.price.extracted_value === 'number' ? r.price.extracted_value : null);
   if (grezzo !== null) return valido(grezzo, valutaDaTesto(String(r.price && r.price.value || r.price || '')));
