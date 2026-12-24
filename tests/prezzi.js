@@ -108,6 +108,17 @@ const { check, fine } = L.contatore();
   check('per una marca da resell c\'e\' sempre una ricerca Shopping (dove StockX ha il prezzo), senza sforare',
     piani[0].length === 3 && piani[0][2].q === 'Supreme Faux Fur giubbotto' && piani[0][2].tipo === 'shopping', piani[0]);
   check('per le altre marche il piano non cambia, e non si raddoppia', piani[1].length === 1 && piani[2].length === 1, piani);
+  const eb = await page.evaluate(() => conEbay([{ q: 'Supreme giubbotto pelliccia venduto eBay Italia', tipo: 'web' }, { q: 'Supreme usato vinted', tipo: 'web' }]));
+  check('"... ebay" su Google diventa una ricerca su eBay, senza le parole per Google', eb[0].tipo === 'ebay' && eb[0].q === 'Supreme giubbotto pelliccia' && eb[1].tipo === 'web', eb);
+  const ds = await page.evaluate(() => {
+    const p = [{ titolo: 'Supreme Faux Fur Hooded Jacket', fonte: 'StockX', link: 'https://stockx.com/x', snippet: '', prezzo: { valore: 1400, valuta: '€' } },
+      { titolo: 'Giubbotto Supreme pelliccia ottime condizioni', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', snippet: '', prezzo: { valore: 500, valuta: '€' } },
+      { titolo: 'Supreme Faux Fur Hooded Coat', fonte: 'Hype Clothinga', link: '', snippet: '', prezzo: { valore: 1200, valuta: '€' } }];
+    sxValuta(p, { marca: { v: 'Supreme', f: 'tu' }, tipo: { v: 'giubbotto pelliccia', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return p.map(x => ({ c: x.condScala, peso: x.peso, m: x.mercato }));
+  });
+  check('StockX senza condizione e\' nuovo con etichetta, e pesa meno del tuo usato', ds[0].c === 4 && ds[0].peso < ds[1].peso, ds);
+  check('i negozi di resell come Hype Clothinga contano, come deadstock', ds[2].m === 'usato' && ds[2].c === 4, ds[2]);
   const normale = await page.evaluate(() => {
     const p = ['Giacca jeans donna', 'Pantaloni neri'].map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 20, valuta: '€' } }));
     sxValuta(p, { marca: { v: 'Zara', f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
