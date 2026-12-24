@@ -81,6 +81,33 @@ const { check, fine } = L.contatore();
   check('ma Nike su un Jordan non e\' una collaborazione', jordan === true, jordan);
   const resell = await page.evaluate(() => [sxDoveSta({ fonte: 'StockX', link: 'https://stockx.com/it-it/x' }), sxDoveSta({ fonte: 'Second Hand Di Fiore', link: 'https://secondhanddifiore.com/p' }), sxDoveSta({ fonte: 'Farfetch', link: 'https://www.farfetch.com/x' })]);
   check('StockX e i negozi di seconda mano sono usato, Farfetch e\' nuovo', JSON.stringify(resell) === '["usato","usato","nuovo"]', resell);
+  const estratti = await page.evaluate(() => [
+    sxDaElenco({ titolo: 'Giacche a vento Supreme', fonte: 'Vinted.it', link: 'https://www.vinted.it/catalog/2551-x/brand/14969-supreme',
+      snippet: 'Supreme. M · Ottime. 65,00 €. 68,95 €incl. Giacca con cappuccio Supreme L, Brand: Supreme, Buone. 120,00 €. 126,70 €incl.' }),
+    sxDaElenco({ titolo: 'Giacche Supreme', fonte: 'eBay', link: 'https://www.ebay.it/b/x/57988/bn_1', snippet: 'Giacca polartech Supreme spellout, taglia large · 327,10 EUR · EUR 10,16 di spedizione' }),
+    sxDaElenco({ titolo: 'Giacca Supreme', fonte: 'Vinted.it', link: 'https://www.vinted.it/items/123', snippet: '65,00 €' })
+  ].map((l, k) => k === 0 ? l.map(x => Object.assign({ fuoriElenco: !sxElenco(x) }, x)) : l));
+  check('da una pagina elenco escono i singoli annunci, senza il prezzo "incl."',
+    JSON.stringify(estratti[0].map(x => x.prezzo.valore)) === '[65,120]' && estratti[0].every(x => x.estratto && x.fuoriElenco), estratti[0]);
+  check('il pezzo di testo resta con l annuncio (condizione e taglia)', /Buone/.test(estratti[0][1].snippet) && /Ottime/.test(estratti[0][0].snippet), estratti[0]);
+  check('eBay: il prezzo si, la spedizione no', JSON.stringify(estratti[1].map(x => x.prezzo.valore)) === '[327.1]', estratti[1]);
+  check('un annuncio singolo non si spezza', estratti[2].length === 0, estratti[2]);
+  const daPagine = await page.evaluate(() => {
+    const p = [].concat(
+      sxDaElenco({ titolo: 'Giacche trapuntate Supreme', fonte: 'Vinted.it', link: 'https://www.vinted.it/catalog/2596-x/brand/14969-supreme', snippet: 'M · Ottime. 25,00 €' }),
+      sxDaElenco({ titolo: 'Cappotti in pellicce sintetiche Supreme', fonte: 'Vinted.it', link: 'https://www.vinted.it/catalog/1090-x/brand/14969-supreme', snippet: 'L · Ottime. 400,00 €' }));
+    sxValuta(p, { marca: { v: 'Supreme', f: 'tu' }, tipo: { v: 'giubbotto con cappuccio in pelliccia sintetica', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return p.map(x => x.pertinente);
+  });
+  check('un annuncio di una pagina elenco conta se la pagina e\' del tuo tipo di capo, non solo della famiglia', JSON.stringify(daPagine) === '[false,true]', daPagine);
+  const piani = await page.evaluate(() => [
+    conResell([{ q: 'a', tipo: 'web' }, { q: 'b', tipo: 'web' }, { q: 'c', tipo: 'web' }], 'Supreme', 'Faux Fur giubbotto', 3),
+    conResell([{ q: 'a', tipo: 'web' }], 'Zara', 'giacca', 3),
+    conResell([{ q: 'supreme stockx', tipo: 'web' }], 'Supreme', 'x', 3)
+  ]);
+  check('per una marca da resell c\'e\' sempre una ricerca Shopping (dove StockX ha il prezzo), senza sforare',
+    piani[0].length === 3 && piani[0][2].q === 'Supreme Faux Fur giubbotto' && piani[0][2].tipo === 'shopping', piani[0]);
+  check('per le altre marche il piano non cambia, e non si raddoppia', piani[1].length === 1 && piani[2].length === 1, piani);
   const normale = await page.evaluate(() => {
     const p = ['Giacca jeans donna', 'Pantaloni neri'].map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 20, valuta: '€' } }));
     sxValuta(p, { marca: { v: 'Zara', f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
