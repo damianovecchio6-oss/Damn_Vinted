@@ -71,6 +71,16 @@ const { check, fine } = L.contatore();
   check('una marca da resell che nessuno nomina: nessuna prova, invece di un giubbotto qualsiasi', JSON.stringify(senzaMarca) === '[false,false]', senzaMarca);
   const famiglia = await pert(['Giubbotto Supreme pelliccia', 'Supreme box logo t-shirt', 'Supreme cappellino', 'Supreme FW22 nero']);
   check('la marca giusta su un capo diverso non conta, un titolo senza tipo resta', JSON.stringify(famiglia) === '[true,false,false,true]', famiglia);
+  const collab = await pert(['Giubbotto Supreme pelliccia nero', 'Supreme The North Face Faux Fur Nuptse Jacket', 'Supreme WTAPS giacca pelliccia sintetica']);
+  check('una collaborazione e\' un altro capo', JSON.stringify(collab) === '[true,false,false]', collab);
+  const jordan = await page.evaluate(() => {
+    const p = ['Giacca Nike Air Jordan nera'].map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 50, valuta: '€' } }));
+    sxValuta(p, { marca: { v: 'Jordan', f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });
+    return p[0].pertinente;
+  });
+  check('ma Nike su un Jordan non e\' una collaborazione', jordan === true, jordan);
+  const resell = await page.evaluate(() => [sxDoveSta({ fonte: 'StockX', link: 'https://stockx.com/it-it/x' }), sxDoveSta({ fonte: 'Second Hand Di Fiore', link: 'https://secondhanddifiore.com/p' }), sxDoveSta({ fonte: 'Farfetch', link: 'https://www.farfetch.com/x' })]);
+  check('StockX e i negozi di seconda mano sono usato, Farfetch e\' nuovo', JSON.stringify(resell) === '["usato","usato","nuovo"]', resell);
   const normale = await page.evaluate(() => {
     const p = ['Giacca jeans donna', 'Pantaloni neri'].map(t => ({ titolo: t, snippet: '', fonte: 'Vinted', link: 'https://www.vinted.it/items/1', prezzo: { valore: 20, valuta: '€' } }));
     sxValuta(p, { marca: { v: 'Zara', f: 'tu' }, tipo: { v: 'giacca', f: 'tu' }, condizione: { v: 'Ottimo', f: 'tu' } });

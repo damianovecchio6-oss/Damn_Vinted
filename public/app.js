@@ -1558,7 +1558,7 @@ async function avviaAgente(){
     // gli annunci ci sono, i prezzi pure, la quota di ricerca e' gia' spesa, e
     // mediana e range li calcola la pagina senza chiedere niente a nessuno. Quello che manca e' il commento, non i dati: si dice, e si
     // mostra il resto.
-    const { mercato, largo, senzaMarca }=agMercato(capo, citate);
+    const { mercato, largo, senzaMarca, soloElenchi }=agMercato(capo, citate);
 
     let rapporto=null, senzaRapporto='';
     try{
@@ -1566,7 +1566,7 @@ async function avviaAgente(){
     }catch(e){
       senzaRapporto=e.message;
     }
-    lastRicerca={ capo, prove:citate, mercato, largo, senzaMarca:!!senzaMarca, rapporto };
+    lastRicerca={ capo, prove:citate, mercato, largo, senzaMarca:!!senzaMarca, soloElenchi:!!soloElenchi, rapporto };
     // Come nello scanner: se chi guarda non ha esiti suoi, la correzione del
     // prezzo puo' appoggiarsi a quelli degli altri.
     await aggiornaMercato(capo);
@@ -1721,7 +1721,7 @@ async function sintetizza(capo, prove, mercato, largo){
   const i=passo('Leggo i risultati e scrivo il rapporto');
   const u=mercato.usato, n=mercato.nuovo, p=agBanda(mercato);
   const elenco=prove.map((r,k)=>
-    `${k+1}. [${r.pertinente?r.mercato:'fuori tema'}]${r.venduto?' [venduto]':''} ${String(r.titolo).slice(0,90)} — ${r.fonte||'fonte ignota'}`
+    `${k+1}. [${!r.pertinente?'fuori tema':r.elenco?'pagina elenco, NON un annuncio: il prezzo e\' il piu\' basso della pagina, non contarlo':r.mercato}]${r.venduto?' [venduto]':''} ${String(r.titolo).slice(0,90)} — ${r.fonte||'fonte ignota'}`
     + (r.prezzo?` — ${r.prezzo.valore}${r.prezzo.valuta}`:' — prezzo non leggibile')
     + (r.eta && r.eta.testo?` — ${r.eta.testo}`:'')
     + (r.snippet?`\n   ${String(r.snippet).slice(0,120)}`:'')).join('\n');
@@ -1803,6 +1803,10 @@ function agMercato(capo, prove){
   let mercato=sxMercato(prove);
   if(prove.senzaMarca) return { mercato, largo: false, senzaMarca: true };
   if(!mercato.usato && !mercato.nuovo && conPrezzo(prove).length){
+    // Se i risultati parlano del capo ma nessuno e' un annuncio leggibile
+    // (pagine elenco, siti che non so classificare), il largo non serve: la
+    // colpa non e' della marca, e allargare non aggiunge un prezzo.
+    if(prove.some(p=>p.pertinente)) return { mercato, largo: false, soloElenchi: true };
     for(const p of prove) p.pertinente=true;
     return { mercato: sxMercato(prove), largo: true };
   }
@@ -1827,8 +1831,21 @@ function renderRicerca(senzaRapporto){
   const cal=(x=>x.famiglia||x.tutti)(calibrazioneFamiglia(null, lastRicerca.capo||null)) || calibrazioneMercato();
   const tarato=calibra(fiducia.numero?sxDentroBanda(grezzo,u).valore:null, cal, u);
   const prezzo=tarato.valore;
-  const rMin=calibra(num(d.rangeMin,null,0,100000), cal, u).valore;
-  const rMax=calibra(num(d.rangeMax,null,0,100000), cal, u).valore;
+  // Il range del modello va dentro la banda vera come il prezzo, e intorno al
+  // prezzo: un "38-65€" accanto a un consigliato di 734€ e' il modello che ha
+  // letto le pagine elenco, non il mercato.
+  let rMin=sxDentroBanda(calibra(num(d.rangeMin,null,0,100000), cal, u).valore, u).valore;
+  let rMax=sxDentroBanda(calibra(num(d.rangeMax,null,0,100000), cal, u).valore, u).valore;
+  if(prezzo!==null){
+    if(rMin!==null && rMin>prezzo) rMin=prezzo;
+    if(rMax!==null && rMax<prezzo) rMax=prezzo;
+  }
+  // Schiacciato su un punto vuol dire che il modello aveva tirato fuori della
+  // banda tutti e due gli estremi: si torna alla meta' centrale del mercato.
+  if(u && rMin!==null && rMax!==null && rMin>=rMax){
+    rMin=Math.round(Math.min(u.q1, prezzo!==null?prezzo:u.q1));
+    rMax=Math.round(Math.max(u.q3, prezzo!==null?prezzo:u.q3));
+  }
 
   const valori=[
     prezzo!==null?{ n:prezzo+'€', l:'Prezzo consigliato' }:null,
@@ -1846,6 +1863,7 @@ function renderRicerca(senzaRapporto){
   const etichette={ usato:'annuncio usato', nuovo:'negozio, prezzo del nuovo', incerto:'mercato non chiaro' };
   const marca=r=>!r.pertinente
     ? { classe:'fuori', testo:'parla di un altro capo' }
+    : r.elenco ? { classe:'fuori', testo:'pagina elenco, il prezzo non è di un capo' }
     : { classe:r.mercato==='usato'?'usato':'', testo:etichette[r.mercato]||r.mercato };
 
   document.getElementById('rRicBody').innerHTML=
@@ -1858,6 +1876,7 @@ function renderRicerca(senzaRapporto){
     + (u?`<div class="hSub" style="margin-bottom:10px">${esc(sxComposizione(u))}</div>`:'')
     + (cal&&prezzo!==null?`<div class="tip">📉 Il prezzo tiene conto di come sono andati davvero i tuoi ultimi ${cal.n} capi venduti${cal.etichetta?' '+esc(cal.etichetta):''}: ${esc(scartoInParole(cal.scarto))} il suggerito${tarato.spostato?`, quindi da ${tarato.prima}€ a ${tarato.valore}€`:''}.</div>`:'')
     + (lastRicerca.senzaMarca?`<div class="tip">⚠️ Nessun risultato nomina ${esc(lastRicerca.capo.marca)}: per una marca così il prezzo lo fa la marca, e i capi simili di altre marche darebbero un numero sbagliato. Prova col nome del modello, o con lo Scanner sulla foto dell'etichetta.</div>`:'')
+    + (lastRicerca.soloElenchi?`<div class="tip">⚠️ I risultati parlano di questo capo, ma sono pagine elenco o siti con un prezzo che non so attribuire a un capo preciso: niente numero, per non inventarlo. Riprova col nome del modello.</div>`:'')
     + (lastRicerca.largo?`<div class="tip">⚠️ Nessun risultato nomina la marca o il tipo di capo: la mediana è su tutto quello che ho trovato, quindi vale meno del solito. Riprova col nome del modello.</div>`:'')
     + (!u&&p?`<div class="tip">⚠️ Nessuno di questi è un annuncio dell'usato: sono listini di negozio, cioè quanto costa il capo NUOVO. Su Vinted l'usato vale una frazione.</div>`:'')
     + (u&&!u.venduti?`<div class="hSub" style="margin-bottom:10px">Nessuno di questi è un prezzo di venduto: sono richieste di annunci ancora online, e la banda pende un po' verso l'alto.</div>`:'')
@@ -2298,7 +2317,10 @@ async function sxEsegui(queries, prove, correlate){
 // Dove finisce l'usato e dove comincia il negozio. Il dominio e' il segnale
 // piu' affidabile che abbiamo: su vinted.it si vende usato qualunque cosa
 // dica il titolo, su zalando.it si vende nuovo lo stesso.
-const SX_USATO=/vinted|subito\.it|subito|depop|wallapop|ebay|kijiji|mercatino|vestiaire|micolet|humana|rebelle|videdressing|vinokilo|swap/i;
+// I mercati del resell (StockX, GOAT, Grailed...) sono usato a tutti gli
+// effetti: per un capo ricercato sono anzi il riferimento, e lasciarli fra gli
+// "incerti" toglieva dai conti proprio i prezzi che contano.
+const SX_USATO=/vinted|subito\.it|subito|depop|wallapop|ebay|kijiji|mercatino|vestiaire|micolet|humana|rebelle|videdressing|vinokilo|swap|stockx|goat\.com|\bgoat\b|grailed|klekt|restocks|laced\.com|hypeboost|wethenew|sneakit|second[\s-]?hand|secondhand|seconda mano|usato/i;
 const SX_NEGOZIO=/zalando|amazon|asos|farfetch|yoox|zara|h&m|hm\.com|uniqlo|nike\.com|adidas|footlocker|about-?you|luisaviaroma|mytheresa|ssense|shein|decathlon|cisalfa|snipes|foot\s?district/i;
 // Quando il dominio non basta, lo dice il testo. "Nuovo con cartellino" su
 // Vinted resta usato: e' il posto a decidere, non l'aggettivo.
@@ -2481,9 +2503,37 @@ function sxValuta(prove, identita){
   // Le marche da resell valgono per la marca: se nessun risultato la nomina,
   // i giubbotti qualsiasi trovati col tipo darebbero un prezzo da mercatino
   // con l'aria di un dato. Meglio nessun numero, e dirlo.
+  // Le collaborazioni sono un altro capo: un Supreme x The North Face costa il
+  // triplo di un Supreme. Se il titolo nomina una seconda marca che il tuo capo
+  // non ha (ne' nella marca, ne' nel modello o nel tipo), resta fuori.
+  const tuo=lettere(`${sxVal(identita.marca)} ${sxVal(identita.modello)} ${sxVal(identita.tipo)}`);
+  // Jordan e' Nike, Margiela e MM6 sono la stessa casa: non si escludono a vicenda.
+  const stessaCasa={ nike:['jordan'], jordan:['nike'], mm6:['margiela','maisonmargiela'] };
+  const altre=SX_COLLAB.filter(([chiave])=>!tuo.includes(chiave) && !(stessaCasa[chiave]||[]).some(c=>tuo.includes(c)));
+  if(altre.length){
+    for(const p of prove){
+      const t=` ${testo(p)} `;
+      if(altre.some(([, re])=>re.test(t))) p.pertinente=false;
+    }
+  }
   prove.senzaMarca=SX_MARCHE_HYPE.test(sxVal(identita.marca)) && !prove.some(nomina);
   if(prove.senzaMarca) for(const p of prove) p.pertinente=false;
 }
+
+// Le marche che fanno collaborazioni con quelle da resell: [chiave in sole
+// lettere, come la vede lettere(), e come si riconosce in un titolo].
+const SX_COLLAB=[
+  ['northface', /\b(the\s+)?north\s*face\b|\btnf\b|nuptse/],
+  ['wtaps', /\bwtaps\b/], ['louisvuitton', /louis\s*vuitton|\blv\b/],
+  ['nike', /\bnike\b/], ['jordan', /\bjordan\b/], ['stoneisland', /stone\s*island/],
+  ['commedesgarcons', /comme\s*des\s*gar[cç]ons|\bcdg\b|junya/], ['yohjiyamamoto', /yohji/],
+  ['undercover', /\bundercover\b/], ['schott', /\bschott\b/], ['barbour', /\bbarbour\b/],
+  ['levis', /\blevi'?s\b/], ['timberland', /timberland/], ['vans', /\bvans\b/], ['lacoste', /lacoste/],
+  ['burberry', /burberry/], ['mm6', /\bmm6\b|margiela/], ['emiliopucci', /emilio\s*pucci/],
+  ['hystericglamour', /hysteric\s*glamour/], ['jeanpaulgaultier', /jean\s*paul\s*gaultier|\bjpg\b/],
+  ['newera', /new\s*era/], ['champion', /\bchampion\b/], ['umbro', /\bumbro\b/],
+  ['moncler', /\bmoncler\b/], ['palace', /\bpalace\b/], ['adidas', /\badidas\b/], ['carhartt', /carhartt/]
+];
 
 // Le famiglie di capi, per non confrontare un giubbotto con una maglietta
 // della stessa marca. L'ordine conta: "felpa con zip" e' una felpa, non
@@ -2731,7 +2781,7 @@ async function sxVerdetto(identita, mercato, prove){
   // capo di cui parla. Il modello cita per numero, e deve poter dire "il (3)
   // e' di sei mesi fa" invece di trattarlo come l'annuncio di ieri.
   const elenco=prove.map((r,k)=>
-    `${k+1}. [${r.pertinente?r.mercato:'fuori tema'}]${r.venduto?' [venduto]':''} ${String(r.titolo).slice(0,80)} — ${r.fonte||'fonte ignota'}`
+    `${k+1}. [${!r.pertinente?'fuori tema':r.elenco?'pagina elenco, NON un annuncio: il prezzo e\' il piu\' basso della pagina, non contarlo':r.mercato}]${r.venduto?' [venduto]':''} ${String(r.titolo).slice(0,80)} — ${r.fonte||'fonte ignota'}`
     + (r.prezzo?` — ${r.prezzo.valore}${r.prezzo.valuta}`:' — prezzo non leggibile')
     + (r.eta && r.eta.testo?` — ${r.eta.testo}`:'')
     + (r.condScala!==null && r.condScala!==undefined?` — condizione: ${CONDIZIONI[4-r.condScala].toLowerCase()}`:'')).join('\n');
@@ -2906,6 +2956,7 @@ function sxDisegna(){
   const scartati=(u && u.scartati) ? u.scartati : [];
   const marca=r=>{
     if(!r.pertinente) return { classe:'fuori', testo:'parla di un altro capo' };
+    if(r.elenco) return { classe:'fuori', testo:'pagina elenco, il prezzo non è di un capo' };
     if(r.prezzo && r.mercato==='usato' && scartati.includes(r.prezzo.valore)){
       return { classe:'fuori', testo:'prezzo fuori scala, non conta' };
     }
