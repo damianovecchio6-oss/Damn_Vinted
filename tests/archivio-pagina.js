@@ -13,7 +13,7 @@ const { check, fine } = L.contatore();
   page.on('pageerror', e => errori.push(String(e)));
   await L.senzaGuida(page);
 
-  let configurato = true, mandati = [];
+  let configurato = true, mandati = [], daVault = [];
   await page.route('**/api/claude', route => route.fulfill({ status: 200, contentType: 'application/json',
     body: JSON.stringify({ token: 'finto.token', expiresIn: 900000 }) }));
   await page.route('**/api/mercato', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"pinDisponibile":false}' }));
@@ -23,6 +23,8 @@ const { check, fine } = L.contatore();
     const ok = corpo => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(corpo) });
     if (b.azione === 'stato') return ok({ configurato });
     if (b.azione === 'prepara') return ok({ creati: ['Dashboard.md'] });
+    if (b.azione === 'rileggi') return ok({ note: daVault.filter(n => (b.viste || {})[n.path] !== n.sha), resto: 0 });
+    if (b.voce && b.voce.fotoGrandi) return ok({ nota: b.voce.nota || `Capi/${b.voce.id}.md`, fotoNome: b.voce.id + '.jpg', galleria: b.voce.fotoGrandi.map((x, k) => `${b.voce.id}-${k + 1}.jpg`) });
     return ok({ nota: b.voce.nota || `Capi/${b.voce.id}.md`, fotoNome: b.voce.foto ? b.voce.id + '.jpg' : b.voce.fotoNome });
   });
 
@@ -57,6 +59,35 @@ const { check, fine } = L.contatore();
   check('parte da solo dopo il salvataggio', !!agg && agg.voce.prezzoSuggerito === 45, agg);
   check('verso la stessa nota', agg && agg.voce.nota === 'Capi/item_1_aaaaa.md');
   check('e senza rimandare la foto', agg && agg.voce.foto === undefined);
+
+  console.log('\n-- dal vault al sito --');
+  daVault = [{ path: 'Capi/item_1_aaaaa.md', sha: 's1', alba_id: 'item_1_aaaaa', stato: 'venduto', prezzo_vendita: 50,
+    data_vendita: '2026-12-20', giorni_vendita: null, prezzo_acquisto: 15, link_vinted: 'https://www.vinted.it/items/9' },
+    { path: 'Capi/Senza nome.md', sha: 's2', alba_id: null, stato: 'armadio' }];
+  await page.evaluate(() => rileggiVault());
+  const dopoVault = await page.evaluate(() => JSON.parse(localStorage.getItem('vintedAiHistory')).find(v => v.id === 'item_1_aaaaa'));
+  check('una vendita segnata in Obsidian arriva nello storico', dopoVault.esito && dopoVault.esito.venduto && dopoVault.esito.prezzo === 50 && dopoVault.esito.da === 'obsidian', dopoVault);
+  check('col prezzo d acquisto e il link', dopoVault.prezzoAcquisto === 15 && dopoVault.linkVinted === 'https://www.vinted.it/items/9', dopoVault);
+  check('senza diventare "modificata" (niente giro inutile verso il vault)', dopoVault.updatedAt <= dopoVault.archiviataIl, dopoVault);
+  check('e il guadagno si vede', /guadagno 35€/.test(await page.evaluate(() => { renderHistory(loadHistory()); return document.body.innerText; })));
+  mandati = [];
+  await page.evaluate(() => rileggiVault());
+  check('la seconda volta manda gli sha e non riapplica niente', mandati[0].viste['Capi/item_1_aaaaa.md'] === 's1', mandati[0]);
+
+  console.log('\n-- le foto vere --');
+  mandati = [];
+  await page.evaluate(() => { lastThumbnail = 'data:image/jpeg;base64,BBBB'; lastFotoVault = ['data:image/jpeg;base64,CCCC', 'data:image/jpeg;base64,DDDD'];
+    upsertHistoryItem('item_4_ddddd', { nome: 'Giubbotto', marca: 'Supreme', foto: lastThumbnail }); });
+  await page.waitForFunction(() => { const v = JSON.parse(localStorage.getItem('vintedAiHistory')).find(x => x.id === 'item_4_ddddd'); return v && v.archiviataIl; }, null, { timeout: 8000 });
+  const conFoto = mandati.find(m => m.azione === 'salva' && m.voce.id === 'item_4_ddddd');
+  check('le foto partono col primo salvataggio', conFoto && conFoto.voce.fotoGrandi.length === 2, conFoto && conFoto.voce);
+  const vf = await page.evaluate(() => JSON.parse(localStorage.getItem('vintedAiHistory')).find(x => x.id === 'item_4_ddddd'));
+  check('nello storico restano solo i nomi, non le foto', JSON.stringify(vf.fotoGalleria) === '["item_4_ddddd-1.jpg","item_4_ddddd-2.jpg"]' && !JSON.stringify(vf).includes('CCCC'), vf);
+  mandati = [];
+  await page.evaluate(() => upsertHistoryItem('item_4_ddddd', { prezzoSuggerito: 300 }));
+  await page.waitForFunction(() => { const v = JSON.parse(localStorage.getItem('vintedAiHistory')).find(x => x.id === 'item_4_ddddd'); return v.archiviataIl >= v.updatedAt; }, null, { timeout: 8000 });
+  const dopo = mandati.find(m => m.azione === 'salva');
+  check('e non ripartono la volta dopo', dopo && !dopo.voce.fotoGrandi && JSON.stringify(dopo.voce.fotoGalleria) === '["item_4_ddddd-1.jpg","item_4_ddddd-2.jpg"]', dopo && dopo.voce);
 
   console.log('\n-- Archivia tutto --');
   mandati = [];

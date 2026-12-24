@@ -7,6 +7,10 @@
 // globali, ed e' cosi' che il dispatcher in fondo le raggiunge per nome.
 
 let selFiles=[], selTone="amichevole e informale", lastAnalysis=null, currentItemId=null, lastThumbnail=null;
+// Le foto per il vault: restano solo in memoria, perche' nello storico del
+// telefono (localStorage, pochi MB) quattro foto per capo non ci stanno.
+let lastFotoVault=null;
+const fotoInAttesa=new Map();
 let lastItemSig=null, lastAnnuncioText='', prevUrls=[], lastModel=null, lastProvider=null;
 // Quale foto ritrae l'etichetta, e cosa ci si e' letto sopra.
 let labelIndex=-1, lastEtichetta=null, lastLens=null, lastGemini=null, lastOllama=null;
@@ -344,7 +348,7 @@ const BOX_FOTO=[
     e.target.value='';
     if(!picked.length) return; // picker annullato: non buttiamo via quello che c'era
     selFiles=picked.slice(0,4);
-    currentItemId=null; lastItemSig=null; lastAnalysis=null; lastThumbnail=null;
+    currentItemId=null; lastItemSig=null; lastAnalysis=null; lastThumbnail=null; lastFotoVault=null;
     labelIndex=-1; lastEtichetta=null; lastLens=null;
     // Foto nuove = capo nuovo: la ricerca di quello di prima non deve restare
     // in giro, ne' nella scheda ne' dentro al prompt della stima.
@@ -866,6 +870,11 @@ async function leggiFoto(){
         lastThumbnail='data:image/jpeg;base64,'+encodeImage(bitmaps[0], 160, 0.5);
       }catch(thumbErr){
         lastThumbnail=null;
+      }
+      try{
+        lastFotoVault=bitmaps.map(b=>'data:image/jpeg;base64,'+encodeImage(b, 720, 0.7));
+      }catch(e){
+        lastFotoVault=null;
       }
 
       const risposta = await analizzaScendendo(bitmaps);
@@ -3067,6 +3076,12 @@ function upsertHistoryItem(id, patch){
     arr.unshift(Object.assign({id, createdAt: Date.now(), updatedAt: Date.now()}, dati));
   }
   saveHistoryArr(arr);
+  // Le foto vere partono col primo salvataggio che porta la miniatura: e'
+  // quello che dice di quale capo sono.
+  if(patch.foto && lastFotoVault && lastFotoVault.length && !fotoInAttesa.has(id)){
+    const v=arr.find(x=>x.id===id);
+    if(v && !(v.fotoGalleria && v.fotoGalleria.length)) fotoInAttesa.set(id, lastFotoVault);
+  }
   archiviaPresto(id);
   return arr;
 }
@@ -3202,9 +3217,14 @@ async function svuotaArchivio(){
       const invio=Object.assign({}, voce);
       // La miniatura viaggia una volta sola.
       if(voce.fotoNome) delete invio.foto;
+      const grandi=fotoInAttesa.get(id);
+      if(grandi) invio.fotoGrandi=grandi;
       try{
         const d=await chiamaEndpoint(ARCHIVIO_URL,{azione:'salva', voce:invio});
-        segnaArchiviata(id,{ nota:d.nota, fotoNome:d.fotoNome||voce.fotoNome||undefined, archiviataIl:Date.now() });
+        if(grandi) fotoInAttesa.delete(id);
+        segnaArchiviata(id,{ nota:d.nota, fotoNome:d.fotoNome||voce.fotoNome||undefined,
+          fotoGalleria:(Array.isArray(d.galleria)&&d.galleria.length)?d.galleria:voce.fotoGalleria,
+          archiviataIl:Date.now() });
       }catch(e){
         errori++;
         if(e.nonConfigurato){ archivioAttivo=false; mostraArchivio(false); archivioCoda.clear(); break; }
@@ -3223,13 +3243,90 @@ async function svuotaArchivio(){
   if(archivioCoda.size) svuotaArchivio();
 }
 
-// Aprendo lo storico: si recupera quello che e' rimasto indietro.
+// Aprendo lo storico: si recupera quello che e' rimasto indietro, e si legge
+// quello che hai scritto tu nel vault.
 async function recuperaArchivio(){
   if(!(await archivioStato())) return;
   const indietro=daArchiviare();
-  if(!indietro.length) return;
-  indietro.forEach(v=>archivioCoda.add(v.id));
-  svuotaArchivio();
+  if(indietro.length){
+    indietro.forEach(v=>archivioCoda.add(v.id));
+    svuotaArchivio();
+  }
+  rileggiVault();
+}
+
+/* --- dal vault al sito ---
+   Una vendita segnata in Obsidian (stato venduto, prezzo_vendita) vale come
+   una segnata qui: entra nello storico, nella calibrazione e nel mercato
+   condiviso. Il prezzo d'acquisto e il link Vinted li scrivi solo tu, e qui
+   servono per dire quanto ci hai guadagnato. Si aprono solo le note cambiate
+   dall'ultima volta: lo sha di ognuna resta sul telefono. */
+const ARCHIVIO_VISTE='albaArchivioViste';
+let rileggendo=false;
+
+function vistePrima(){
+  try{ const v=JSON.parse(localStorage.getItem(ARCHIVIO_VISTE)||'{}'); return v&&typeof v==='object'?v:{}; }
+  catch(e){ return {}; }
+}
+
+async function rileggiVault(){
+  if(rileggendo) return;
+  rileggendo=true;
+  let cambiati=0;
+  try{
+    for(let giro=0; giro<3; giro++){
+      const viste=vistePrima();
+      const d=await chiamaEndpoint(ARCHIVIO_URL,{azione:'rileggi', viste});
+      for(const n of (Array.isArray(d.note)?d.note:[])){
+        if(applicaDalVault(n)) cambiati++;
+        if(n.path && n.sha) viste[n.path]=n.sha;
+      }
+      localStorage.setItem(ARCHIVIO_VISTE, JSON.stringify(viste));
+      if(!(d.resto>0)) break;
+    }
+  }catch(e){
+    // Il vault che non risponde non e' un errore da mostrare: si rilegge dopo.
+  }finally{
+    rileggendo=false;
+  }
+  if(cambiati){
+    // Non sotto le dita: un modulo "venduto" aperto resta com'e'.
+    if(schedaCorrente==='storico' && !document.querySelector('.hEsF:not([hidden])')) renderHistory(loadHistory());
+    toast(`📓 Da Obsidian: ${cambiati} ${cambiati===1?'capo aggiornato':'capi aggiornati'}`);
+  }
+}
+
+// Torna true se ha cambiato qualcosa. Non tocca updatedAt e non rimette la
+// voce in coda: quello che arriva dal vault nel vault c'e' gia'.
+function applicaDalVault(n){
+  if(!n || !n.alba_id) return false;
+  const arr=loadHistory();
+  const i=arr.findIndex(x=>x.id===n.alba_id);
+  if(i<0) return false;
+  const voce=arr[i], patch={};
+  const e=voce.esito;
+  if(n.stato==='venduto' && typeof n.prezzo_vendita==='number' && n.prezzo_vendita>0
+     && !(e && e.venduto && e.prezzo===n.prezzo_vendita)){
+    const il=n.data_vendita ? Date.parse(n.data_vendita+'T12:00:00Z') : Date.now();
+    let giorni=typeof n.giorni_vendita==='number' ? Math.round(n.giorni_vendita) : undefined;
+    if(giorni===undefined && n.data_vendita && voce.createdAt){
+      const g=Math.round((il-voce.createdAt)/86400000);
+      if(g>=0 && g<3650) giorni=g;
+    }
+    patch.esito={ venduto:true, prezzo:n.prezzo_vendita, giorni, il, da:'obsidian' };
+  }else if(n.stato==='regalato' && !(e && e.regalato)){
+    patch.esito={ venduto:false, regalato:true, il:Date.now(), da:'obsidian' };
+  }
+  if(typeof n.prezzo_acquisto==='number' && n.prezzo_acquisto!==voce.prezzoAcquisto) patch.prezzoAcquisto=n.prezzo_acquisto;
+  if(n.data_acquisto && n.data_acquisto!==voce.dataAcquisto) patch.dataAcquisto=n.data_acquisto;
+  if(n.link_vinted && n.link_vinted!==voce.linkVinted) patch.linkVinted=n.link_vinted;
+  if(n.path && n.path!==voce.nota) patch.nota=n.path;
+  if(!Object.keys(patch).length) return false;
+  const solo=Object.keys(patch).length===1 && patch.nota;
+  arr[i]=Object.assign({}, voce, patch);
+  saveHistoryArr(arr);
+  if(patch.esito && patch.esito.venduto) contribuisci(arr[i]);
+  return !solo;
 }
 
 async function archiviaTutto(btn){
@@ -3605,13 +3702,21 @@ function esitoHtml(item){
     const scarto = scartoDi(item);
     return `<div class="hEs">✅ Venduto a ${e.prezzo}€${typeof e.giorni === 'number' ? ` in ${plurale(e.giorni,'giorno','giorni')}` : ''}`
       + (scarto === null ? '' : ` · ${scartoInParole(Math.round(scarto))} il suggerito`)
+      + (typeof item.prezzoAcquisto === 'number' ? ` · ${guadagnoInParole(e.prezzo - item.prezzoAcquisto)}` : '')
       + ` <button class="hb" data-az="esitoRiapri" data-arg="${id}">correggi</button></div>`;
   }
+  if(e && e.regalato) return `<div class="hEs">🎁 Regalato</div>`;
   if(e){
     return `<div class="hEs">⏳ Non ancora venduto <button class="hb" data-az="esitoChiedi" data-arg="${id}">è venduto</button>${esitoForm(id)}</div>`;
   }
   return `<div class="hEs">Venduto? <button class="hb" data-az="esitoChiedi" data-arg="${id}">sì</button>`
     + `<button class="hb" data-az="esitoNonVenduto" data-arg="${id}">non ancora</button>${esitoForm(id)}</div>`;
+}
+
+// Il prezzo d'acquisto lo scrivi in Obsidian: qui diventa quanto ci hai fatto.
+function guadagnoInParole(d){
+  const r=Math.round(d*100)/100;
+  return r>=0 ? `guadagno ${r}€` : `perdita ${Math.abs(r)}€`;
 }
 
 function esitoForm(id){

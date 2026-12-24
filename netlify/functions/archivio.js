@@ -24,7 +24,9 @@ const CARTELLA = (process.env.VAULT_DIR || '').replace(/^\/+|\/+$/g, '');
 const PREFISSO = CARTELLA ? CARTELLA + '/' : '';
 const GITHUB = 'api.github.com';
 
-const MAX_BODY = 600 * 1024;     // una voce e la sua miniatura
+const MAX_BODY = 1600 * 1024;    // una voce, la miniatura e fino a 4 foto
+const MAX_GRANDE = 340 * 1024;  // base64 di una foto per il vault
+const MAX_GRANDI = 4;
 const MAX_FOTO = 400 * 1024;     // base64 della miniatura
 const MAX_TESTO = 4000;
 
@@ -55,6 +57,7 @@ exports.handler = async (event) => {
   try {
     if (body.azione === 'salva') return await salva(body.voce, cors, deadline);
     if (body.azione === 'prepara') return await prepara(cors, deadline);
+    if (body.azione === 'rileggi') return await rileggi(body.viste, cors, deadline);
     return S.json(400, cors, { error: 'Azione sconosciuta' });
   } catch (e) {
     console.error('archivio fn error:', e);
@@ -254,9 +257,10 @@ function campiDi(v, vecchi, fotoNome) {
   return nuovi;
 }
 
-function parteDelSito(v, campi, fotoNome) {
+function parteDelSito(v, campi, fotoNome, galleria) {
   const righe = [INIZIO, `# ${testo(v.nome, 80) || 'Capo'}${testo(v.marca, 60) ? ' · ' + testo(v.marca, 60) : ''}`, ''];
-  if (fotoNome) righe.push(`![[${fotoNome}|240]]`, '');
+  if (galleria && galleria.length) righe.push(galleria.map(n => `![[${n}|240]]`).join(' '), '');
+  else if (fotoNome) righe.push(`![[${fotoNome}|240]]`, '');
   const det = [testo(v.condizione, 40), testo(v.taglia, 20) ? 'Taglia ' + testo(v.taglia, 20) : ''].filter(Boolean).join(' · ');
   if (det) righe.push(det, '');
   if (campi.prezzo_stimato !== null && campi.prezzo_stimato !== undefined && campi.prezzo_stimato !== '') {
@@ -268,17 +272,19 @@ function parteDelSito(v, campi, fotoNome) {
   if (testo(v.descrizione, MAX_TESTO)) righe.push(testo(v.descrizione, MAX_TESTO), '');
   if (testo(v.hashtag, 400)) righe.push(testo(v.hashtag, 400), '');
   if (testo(v.consiglio, 600)) righe.push(`> [!tip] Consiglio`, `> ${testo(v.consiglio, 600).replace(/\n/g, '\n> ')}`, '');
-  if (v.esito && v.esito.venduto && campi.prezzo_venduto) {
-    righe.push(`**Venduto a ${campi.prezzo_venduto}€**` + (campi.giorni_vendita !== null && campi.giorni_vendita !== '' ? ` in ${campi.giorni_vendita} giorni` : ''), '');
+  if (v.esito && v.esito.venduto && campi.prezzo_vendita) {
+    righe.push(`**Venduto a ${campi.prezzo_vendita}€**` + (campi.giorni_vendita !== null && campi.giorni_vendita !== '' ? ` in ${campi.giorni_vendita} giorni` : ''), '');
   }
   righe.push(FINE);
   return righe.join('\n');
 }
 
-function componiNota(v, vecchia, fotoNome) {
+function componiNota(v, vecchia, fotoNome, galleria) {
   const { campi: vecchi, resto } = leggiCampi(vecchia);
-  const campi = campiDi(v, vecchi, fotoNome);
-  const sito = parteDelSito(v, campi, fotoNome);
+  // In copertina (la Galleria di Armadio) la prima foto vera, se c'e':
+  // la miniatura da 160px e' buona per il telefono, non per una scheda.
+  const campi = campiDi(v, vecchi, (galleria && galleria[0]) || fotoNome);
+  const sito = parteDelSito(v, campi, fotoNome, galleria);
   let corpo;
   const i = resto.indexOf(INIZIO), f = resto.indexOf(FINE);
   if (vecchia && i >= 0 && f > i) corpo = resto.slice(0, i) + sito + resto.slice(f + FINE.length);
@@ -307,12 +313,33 @@ async function salva(v, cors, deadline) {
     fotoNome = v.fotoNome;
   }
 
+  // Le foto vere, quelle che la pagina tiene solo in memoria: viaggiano una
+  // volta, poi la voce ricorda solo i nomi. Niente lettura prima: se il file
+  // c'e' gia' GitHub dice 422, ed e' quello che volevamo.
+  let galleria = (Array.isArray(v.fotoGalleria) ? v.fotoGalleria : [])
+    .filter(n => typeof n === 'string' && new RegExp(`^${v.id}-[1-4]\\.jpg$`).test(n)).slice(0, MAX_GRANDI);
+  const grandi = (Array.isArray(v.fotoGrandi) ? v.fotoGrandi : []).slice(0, MAX_GRANDI);
+  if (grandi.length) {
+    const nuove = [];
+    for (let k = 0; k < grandi.length; k++) {
+      const g = typeof grandi[k] === 'string' ? /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(grandi[k]) : null;
+      if (!g || g[1].length > MAX_GRANDE) continue;
+      if (Date.now() > deadline - 3000) break;
+      const nome = `${v.id}-${k + 1}.jpg`;
+      const res = await chiamata('PUT', percorsoApi(`${PREFISSO}Foto/${nome}`),
+        { message: `ALBA: foto ${k + 1} di ${testo(v.nome, 60) || v.id}`, content: g[1], branch: RAMO }, deadline);
+      if (res.status !== 200 && res.status !== 201 && res.status !== 422) throw erroreGithub(res, 'foto');
+      nuove.push(nome);
+    }
+    if (nuove.length) galleria = nuove;
+  }
+
   const esistente = await leggi(percorso, deadline);
-  const nota = componiNota(v, esistente && esistente.testo, fotoNome);
-  if (esistente && esistente.testo === nota) return S.json(200, cors, { nota: percorso, fotoNome, invariata: true });
+  const nota = componiNota(v, esistente && esistente.testo, fotoNome, galleria);
+  if (esistente && esistente.testo === nota) return S.json(200, cors, { nota: percorso, fotoNome, galleria, invariata: true });
   await scrivi(percorso, Buffer.from(nota, 'utf8').toString('base64'), esistente && esistente.sha,
     `ALBA: ${esistente ? 'aggiorna' : 'nuovo'} ${testo(v.nome, 60) || v.id}`, deadline);
-  return S.json(200, cors, { nota: percorso, fotoNome, fotoSalvata });
+  return S.json(200, cors, { nota: percorso, fotoNome, galleria, fotoSalvata });
 }
 
 // Per un vault che parte da zero: la Base "Armadio" e il template "Capo",
@@ -474,4 +501,51 @@ async function prepara(cors, deadline) {
   return S.json(200, cors, { creati: fatti });
 }
 
-exports._interni = { componiNota, leggiCampi, nomeFile, percorsoValido };
+/* ========================= DAL VAULT AL SITO ========================= */
+// Quello che scrivi tu in Obsidian torna nel sito: una vendita segnata nel
+// vault deve contare nella calibrazione come una segnata dal telefono. La
+// pagina manda lo sha delle note che ha gia' letto, e qui si aprono solo
+// quelle cambiate, a gruppi, finche' c'e' tempo; il resto al giro dopo.
+const MAX_RILETTURE = 40;
+const MAX_VISTE = 2000;
+
+function dalVault(campi) {
+  const id = typeof campi.alba_id === 'string' && idValido(campi.alba_id) ? campi.alba_id : null;
+  const giorno = x => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.trim()) ? x.trim() : null);
+  const link = typeof campi.link_vinted === 'string' && /^https:\/\/[^\s"<>]{4,300}$/.test(campi.link_vinted.trim())
+    ? campi.link_vinted.trim() : null;
+  return {
+    alba_id: id,
+    stato: typeof campi.stato === 'string' ? campi.stato.trim().toLowerCase().slice(0, 20) : null,
+    prezzo_vendita: numero(campi.prezzo_vendita === '' ? null : campi.prezzo_vendita),
+    giorni_vendita: numero(campi.giorni_vendita === '' ? null : campi.giorni_vendita),
+    data_vendita: giorno(campi.data_vendita),
+    prezzo_acquisto: numero(campi.prezzo_acquisto === '' ? null : campi.prezzo_acquisto),
+    data_acquisto: giorno(campi.data_acquisto),
+    link_vinted: link
+  };
+}
+
+async function rileggi(viste, cors, deadline) {
+  const res = await chiamata('GET', `${percorsoApi(PREFISSO + 'Capi')}?ref=${encodeURIComponent(RAMO)}`, null, deadline);
+  if (res.status === 404) return S.json(200, cors, { note: [], resto: 0 });
+  if (res.status !== 200) throw erroreGithub(res, 'elenco');
+  const lista = JSON.parse(res.body);
+  const files = (Array.isArray(lista) ? lista : []).filter(f => f && f.type === 'file' && /\.md$/.test(f.name || ''));
+  const visto = viste && typeof viste === 'object' && !Array.isArray(viste) && Object.keys(viste).length <= MAX_VISTE ? viste : {};
+  const cambiate = files.filter(f => visto[f.path] !== f.sha);
+  const note = [];
+  const daFare = cambiate.slice(0, MAX_RILETTURE);
+  for (let i = 0; i < daFare.length; i += 5) {
+    // Un margine per rispondere: meglio meta' delle note che un 504.
+    if (Date.now() > deadline - 2000) break;
+    const gruppo = await Promise.all(daFare.slice(i, i + 5).map(f => leggi(f.path, deadline).then(n => n && { f, n })));
+    for (const g of gruppo) {
+      if (!g) continue;
+      note.push(Object.assign({ path: g.f.path, sha: g.n.sha }, dalVault(leggiCampi(g.n.testo).campi)));
+    }
+  }
+  return S.json(200, cors, { note, resto: cambiate.length - note.length });
+}
+
+exports._interni = { componiNota, leggiCampi, nomeFile, percorsoValido, dalVault };
